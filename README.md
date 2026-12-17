@@ -1,7 +1,7 @@
 # CRASH: Crash Risk Analysis of Spatiotemporal Hotspots
 **Visual Diagnosis and Prioritization of Urban Traffic Accident Hotspots**
 
-CSC9005 Data Visualization Final Project. 
+Data Visualization Final Project. 
 本系統為純前端、可離線運作的視覺分析（Visual Analytics）網頁系統，使用 **D3.js (v5)** 建置，協助市府交通安全人員探索台北市道路交通事故的時空分布、診斷熱點成因，並排出改善優先順序。
 
 ---
