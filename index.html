@@ -151,6 +151,17 @@
       height: 100%;
       border-radius: 5px;
     }
+    /* V4 肇因差異 */
+    .cause-hint {
+      font-size: 13px;
+      color: #6b7280;
+      text-align: center;
+      padding: 8px;
+      background: #f9fafb;
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+    #v4-cause svg { margin-bottom: 6px; }
     /* Tooltip */
     .tooltip {
       position: fixed;
@@ -210,7 +221,7 @@
 
     <!-- 右上 2：V2 7×24 時段熱度矩陣 -->
     <div class="chart-card" id="v2-container">
-      <div class="chart-title">V2: 7×24 時段事故熱度矩陣</div>
+      <div class="chart-title" id="v2-title">V2: 7×24 時段事故熱度矩陣</div>
       <div class="chart-subtitle" id="v2-subtitle">目前模式：全市事故分布</div>
       <svg id="v2-svg"></svg>
     </div>
@@ -226,6 +237,7 @@
     <div class="chart-card" id="v4-container">
       <div class="chart-title">V4: 熱點排行與細節比較</div>
       <div class="chart-subtitle" id="v4-subtitle">依目前死亡權重動態排序，點擊列項目可同步選取熱點</div>
+      <div id="v4-cause"></div>
       <div id="v4-content" style="overflow-y:auto; max-height:330px;"></div>
     </div>
   </div>
@@ -251,9 +263,9 @@ let projection, geoPath;
 let v1Transform = d3.zoomIdentity;   // 記住縮放狀態，重繪時不會跳回原點
 
 const appState = {
-  hotspotId: "ALL",          // "ALL" 或 "H1" / "H2" / "H3"
+  hotspotId: "ALL",          // "ALL" 或熱點 id（"H1" … "H185"）
   metric: "count",           // "count" 或 "severity"
-  selectedTimeCell: null,    // { day, hour } 或 null
+  selectedTimeCell: null,    // 一般模式 { day, hour }；差異模式 { coarse: true, weekend, period }；或 null
   selectedVehiclePair: null, // { v1, v2 } 或 null
   deathWeight: 3,
   injuryWeight: 1
@@ -274,6 +286,10 @@ async function init() {
   rawData = acc;
   HOTSPOTS = hs;
   DISTRICTS = geo;
+
+  const causeCount = new Map();
+  rawData.forEach(d => causeCount.set(d.cause_group, (causeCount.get(d.cause_group) || 0) + 1));
+  CAUSES = Array.from(causeCount.keys()).sort((a, b) => causeCount.get(b) - causeCount.get(a));
 
   setupProjection();
   populateHotspotSelect();
@@ -311,20 +327,156 @@ function getWeight(d) {
   return d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
 }
 
+// ---------- 時段定義：V2 差異模式改用較粗的時段（7×24 共 168 格太細，熱點件數攤下去幾乎都是雜訊）
+const PERIODS = [
+  { name: "深夜", range: "0–5時", from: 0, to: 5 },
+  { name: "早尖峰", range: "6–9時", from: 6, to: 9 },
+  { name: "日間", range: "10–15時", from: 10, to: 15 },
+  { name: "晚尖峰", range: "16–19時", from: 16, to: 19 },
+  { name: "夜間", range: "20–23時", from: 20, to: 23 }
+];
+const DAYTYPES = ["平日", "假日"];
+let CAUSES = [];   // 肇因分組，依全市件數排序（init 時產生）
+
+function periodOf(hour) { return PERIODS.findIndex(p => hour >= p.from && hour <= p.to); }
+function dayTypeOf(day) { return day >= 5 ? 1 : 0; }
+
+// 時段篩選：一般模式選的是「星期 × 小時」，差異模式選的是「平日/假日 × 時段」
+function matchTime(d) {
+  const s = appState.selectedTimeCell;
+  if (!s) return true;
+  if (s.coarse) return dayTypeOf(d.day) === s.weekend && periodOf(d.hour) === s.period;
+  return d.day === s.day && d.hour === s.hour;
+}
+
+// V3 矩陣有方向性（列＝主要當事者、欄＝次要當事者），篩選也要一致
+function matchVehicle(d) {
+  const p = appState.selectedVehiclePair;
+  return !p || (d.v1 === p.v1 && d.v2 === p.v2);
+}
+
 // 取得依 V2 / V3 篩選後的資料（不鎖 hotspot，方便 V1 / V4 比較所有熱點）
 function getCrossFilteredData() {
-  return rawData.filter(d => {
-    if (appState.selectedTimeCell) {
-      if (d.day !== appState.selectedTimeCell.day || d.hour !== appState.selectedTimeCell.hour) return false;
-    }
-    if (appState.selectedVehiclePair) {
-      const p = appState.selectedVehiclePair;
-      // V3 矩陣有方向性（列＝主要當事者、欄＝次要當事者），篩選也要一致
-      const match = d.v1 === p.v1 && d.v2 === p.v2;
-      if (!match) return false;
-    }
-    return true;
+  return rawData.filter(d => matchTime(d) && matchVehicle(d));
+}
+
+// =========================================================
+// 差異分析元件：Lift + 顯著性檢定（V2 / V3 / V4 肇因共用）
+// ---------------------------------------------------------
+// 熱點件數少（中位數 23 件），單看 lift 會被隨機波動誤導：一格只有 1 件也可能 lift > 5。
+// 作法：每一格的期望件數 = 熱點件數 × 全市占比，用 Poisson 檢定觀察件數是否偏離期望，
+// 再用 Benjamini–Hochberg 校正多重比較（一次看很多格，光靠運氣也會有幾格 p < 0.05）。
+// =========================================================
+const SIG_Q = 0.1;                    // BH 校正後 q < 0.1 視為顯著
+const LIFT_MIN = 0.25, LIFT_MAX = 4;  // 色階範圍（對數，1 = 全市平均）
+
+// P(X <= k)，X ~ Poisson(lambda)
+function poissonCdf(k, lambda) {
+  if (k < 0) return 0;
+  let term = Math.exp(-lambda), sum = term;
+  for (let i = 1; i <= k; i++) { term *= lambda / i; sum += term; }
+  return Math.min(1, sum);
+}
+
+// 雙尾 p 值：觀察件數 k 比期望 lambda 偏高或偏低
+function poissonTwoSided(k, lambda) {
+  if (lambda <= 0) return 1;
+  const lower = poissonCdf(k, lambda);         // P(X <= k)
+  const upper = 1 - poissonCdf(k - 1, lambda); // P(X >= k)
+  return Math.min(1, 2 * Math.min(lower, upper));
+}
+
+// Benjamini–Hochberg：p 值陣列 → q 值陣列（順序不變）
+function bhAdjust(ps) {
+  const m = ps.length;
+  const order = ps.map((p, i) => i).sort((a, b) => ps[a] - ps[b]);
+  const q = new Array(m);
+  let running = 1;
+  for (let r = m - 1; r >= 0; r--) {
+    const i = order[r];
+    running = Math.min(running, ps[i] * m / (r + 1));
+    q[i] = running;
+  }
+  return q;
+}
+
+// keys：所有格子；keyOf(d)：事故落在哪一格；pool：已套用其他視圖篩選的資料
+// 回傳每格的 k（熱點件數）、b（全市件數）、e（期望件數）、lift、p、q、sig
+function computeDiff(keys, keyOf, pool) {
+  const base = new Map(keys.map(k => [k, 0]));
+  const sub = new Map(keys.map(k => [k, 0]));
+  let N = 0, n = 0;
+  pool.forEach(d => {
+    const key = keyOf(d);
+    if (!base.has(key)) return;
+    base.set(key, base.get(key) + 1); N++;
+    if (d.hotspot_id === appState.hotspotId) { sub.set(key, sub.get(key) + 1); n++; }
   });
+  const cells = keys.map(key => {
+    const b = base.get(key), k = sub.get(key);
+    const e = N > 0 ? n * b / N : 0;
+    return { key, k, b, e, lift: e > 0 ? k / e : 0, p: e > 0 ? poissonTwoSided(k, e) : 1, q: 1 };
+  });
+  const tested = cells.filter(c => c.e > 0);
+  bhAdjust(tested.map(c => c.p)).forEach((q, i) => { tested[i].q = q; });
+  cells.forEach(c => { c.sig = c.q < SIG_Q; });
+  return { cells, n, N };
+}
+
+// 紅＝高於全市、藍＝低於全市（對數色階，2× 與 0.5× 對稱）
+const liftColor = d3.scaleDivergingLog(t => d3.interpolateRdBu(1 - t))
+  .domain([LIFT_MIN, 1, LIFT_MAX]).clamp(true);
+
+// 顯著的格子用完整顏色；不顯著的淡化，避免把隨機波動當成特徵
+function liftFill(c) {
+  if (c.e <= 0 || (c.k === 0 && !c.sig)) return "#f3f4f6";   // 0 件又不顯著：沒有可說的差異
+  const col = liftColor(Math.max(c.lift, LIFT_MIN));
+  return c.sig ? col : d3.interpolateRgb(col, "#f3f4f6")(0.75);
+}
+function liftTextColor(c) {
+  if (!c.sig) return "#6b7280";
+  return (c.lift >= 2.2 || c.lift <= 0.45) ? "#ffffff" : "#111827";
+}
+
+function pct(a, b) { return b > 0 ? (100 * a / b).toFixed(1) + "%" : "–"; }
+function fmtQ(q) { return q < 0.001 ? "< 0.001" : q.toFixed(3); }
+
+function diffTooltip(title, c, n, N) {
+  return `<b>${title}</b><br>
+    此熱點：${c.k} 件（占 ${pct(c.k, n)}）<br>
+    全市：${c.b} 件（占 ${pct(c.b, N)}）→ 期望 ${c.e.toFixed(1)} 件<br>
+    Lift：<b>${c.e > 0 ? c.lift.toFixed(2) + "×" : "–"}</b><br>
+    ${c.sig ? "<b style='color:#fca5a5;'>統計顯著</b>" : "不顯著（可能只是隨機波動）"}，q = ${fmtQ(c.q)}`;
+}
+
+// Lift 圖例（對數刻度）＋ 顯著／不顯著圖例
+function drawLiftLegend(svg, xPos, yPos, width) {
+  const gw = width * 0.58;
+  const pos = v => gw * Math.log(v / LIFT_MIN) / Math.log(LIFT_MAX / LIFT_MIN);
+  const gradId = "lift-grad-" + Math.random().toString(36).slice(2, 8);
+  const grad = svg.append("defs").append("linearGradient").attr("id", gradId);
+  grad.selectAll("stop").data(d3.range(0, 1.001, 0.05)).enter().append("stop")
+    .attr("offset", t => `${t * 100}%`)
+    .attr("stop-color", t => liftColor(LIFT_MIN * Math.pow(LIFT_MAX / LIFT_MIN, t)));
+
+  const lg = svg.append("g").attr("transform", `translate(${xPos}, ${yPos - 10})`);
+  lg.append("text").attr("x", 0).attr("y", -4).attr("font-size", "11px")
+    .text("Lift＝熱點占比 ÷ 全市占比（紅＝偏高、藍＝偏低）");
+  lg.append("rect").attr("width", gw).attr("height", 8).style("fill", `url(#${gradId})`);
+  [0.25, 0.5, 1, 2, 4].forEach(v => {
+    lg.append("line").attr("x1", pos(v)).attr("x2", pos(v)).attr("y1", 8).attr("y2", 11).attr("stroke", "#6b7280");
+    lg.append("text").attr("x", pos(v)).attr("y", 20).attr("text-anchor", "middle").attr("font-size", "10px").text(`${v}×`);
+  });
+
+  const sx = gw + 22;
+  lg.append("rect").attr("x", sx).attr("y", -2).attr("width", 14).attr("height", 12)
+    .attr("fill", liftColor(2.5)).attr("stroke", "#111827").attr("stroke-width", 2);
+  lg.append("text").attr("x", sx + 19).attr("y", 8).attr("font-size", "11px").text("顯著");
+  lg.append("rect").attr("x", sx + 54).attr("y", -2).attr("width", 14).attr("height", 12)
+    .attr("fill", d3.interpolateRgb(liftColor(2.5), "#f3f4f6")(0.75)).attr("stroke", "#d1d5db");
+  lg.append("text").attr("x", sx + 73).attr("y", 8).attr("font-size", "11px").text("不顯著（淡化）");
+  lg.append("text").attr("x", sx).attr("y", 22).attr("font-size", "10px").attr("fill", "#6b7280")
+    .text(`Poisson 檢定 + BH 校正，q < ${SIG_Q}`);
 }
 
 // =========================================================
@@ -546,11 +698,7 @@ function computeV2Matrix() {
   let subTotal = 0;
 
   rawData.forEach(d => {
-    if (appState.selectedVehiclePair) {
-      const p = appState.selectedVehiclePair;
-      const match = d.v1 === p.v1 && d.v2 === p.v2;
-      if (!match) return;
-    }
+    if (!matchVehicle(d)) return;
 
     const w = getWeight(d);
     const key = `${d.day}-${d.hour}`;
@@ -579,8 +727,10 @@ function computeV2Matrix() {
 }
 
 function renderV2() {
+  if (appState.hotspotId !== "ALL") { renderV2Diff(); return; }
+  d3.select("#v2-title").text("V2: 7×24 時段事故熱度矩陣");
   const cells = computeV2Matrix();
-  const isDiffMode = appState.hotspotId !== "ALL";
+  const isDiffMode = false;   // 差異模式由 renderV2Diff 處理
 
   d3.select("#v2-subtitle").text(
     isDiffMode
@@ -654,9 +804,7 @@ function computeV3Matrix() {
   let subTotal = 0;
 
   rawData.forEach(d => {
-    if (appState.selectedTimeCell) {
-      if (d.day !== appState.selectedTimeCell.day || d.hour !== appState.selectedTimeCell.hour) return;
-    }
+    if (!matchTime(d)) return;
 
     const w = getWeight(d);
     const key = `${d.v1}|${d.v2}`;
@@ -685,8 +833,9 @@ function computeV3Matrix() {
 }
 
 function renderV3() {
+  if (appState.hotspotId !== "ALL") { renderV3Diff(); return; }
   const cells = computeV3Matrix();
-  const isDiffMode = appState.hotspotId !== "ALL";
+  const isDiffMode = false;   // 差異模式由 renderV3Diff 處理
 
   d3.select("#v3-subtitle").text(
     isDiffMode
@@ -756,6 +905,196 @@ function renderV3() {
 }
 
 // =========================================================
+// 5b. 差異模式：V2（平日/假日 × 5 時段）、V3（碰撞組合）、V4 肇因
+// =========================================================
+function renderV2Diff() {
+  const id = appState.hotspotId;
+  const width = 560, height = 310;
+  const margin = { top: 15, right: 20, bottom: 62, left: 45 };
+  const innerW = width - margin.left - margin.right;
+  const innerH = height - margin.top - margin.bottom;
+
+  const svg = d3.select("#v2-svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  svg.selectAll("*").remove();
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+  const keys = [];
+  DAYTYPES.forEach((_, t) => PERIODS.forEach((_, p) => keys.push(`${t}-${p}`)));
+  const { cells, n, N } = computeDiff(keys, d => `${dayTypeOf(d.day)}-${periodOf(d.hour)}`, rawData.filter(matchVehicle));
+  cells.forEach(c => { const [t, p] = c.key.split("-").map(Number); c.t = t; c.p = p; });
+
+  d3.select("#v2-title").text("V2: 時段差異矩陣（平日/假日 × 5 時段）");
+  d3.select("#v2-subtitle").text(
+    `差異模式：${id}（${n} 件）各時段占比 ÷ 全市占比｜以件數計算，粗框＝統計顯著`);
+
+  const x = d3.scaleBand().domain(d3.range(PERIODS.length)).range([0, innerW]).padding(0.05);
+  const y = d3.scaleBand().domain(d3.range(DAYTYPES.length)).range([0, innerH]).padding(0.05);
+  const tc = appState.selectedTimeCell;
+  const isSel = c => tc && tc.coarse && tc.weekend === c.t && tc.period === c.p;
+
+  const cellG = g.selectAll("g.dcell").data(cells).enter().append("g")
+    .attr("transform", c => `translate(${x(c.p)},${y(c.t)})`)
+    .style("cursor", "pointer")
+    .on("mousemove", c => showTooltip(d3.event,
+      diffTooltip(`${DAYTYPES[c.t]} ${PERIODS[c.p].name}（${PERIODS[c.p].range}）`, c, n, N) +
+      "<br><span style='color:#93c5fd;'>點擊可篩選此時段</span>"))
+    .on("mouseleave", hideTooltip)
+    .on("click", c => {
+      appState.selectedTimeCell = isSel(c) ? null : { coarse: true, weekend: c.t, period: c.p };
+      updateAllViews();
+    });
+  cellG.append("rect")
+    .attr("width", x.bandwidth()).attr("height", y.bandwidth())
+    .attr("fill", liftFill)
+    .attr("stroke", c => isSel(c) ? "#2563eb" : c.sig ? "#111827" : "#ffffff")
+    .attr("stroke-width", c => isSel(c) ? 4 : c.sig ? 2.5 : 1);
+  cellG.append("text")
+    .attr("x", x.bandwidth() / 2).attr("y", y.bandwidth() / 2 - 4)
+    .attr("text-anchor", "middle").attr("font-size", "18px")
+    .attr("font-weight", c => c.sig ? "bold" : "normal")
+    .attr("fill", liftTextColor)
+    .attr("pointer-events", "none")
+    .text(c => (c.e <= 0 || (c.k === 0 && !c.sig)) ? "–" : `${c.lift.toFixed(2)}×`);
+  cellG.append("text")
+    .attr("x", x.bandwidth() / 2).attr("y", y.bandwidth() / 2 + 16)
+    .attr("text-anchor", "middle").attr("font-size", "11px")
+    .attr("fill", liftTextColor)
+    .attr("pointer-events", "none")
+    .text(c => `${c.k} 件／期望 ${c.e.toFixed(1)}`);
+
+  g.append("g").attr("transform", `translate(0,${innerH})`)
+    .call(d3.axisBottom(x).tickFormat(i => `${PERIODS[i].name} ${PERIODS[i].range}`));
+  g.append("g").call(d3.axisLeft(y).tickFormat(i => DAYTYPES[i]));
+
+  drawLiftLegend(svg, margin.left, height - 14, innerW);
+}
+
+function renderV3Diff() {
+  const id = appState.hotspotId;
+  const width = 520, height = 330;
+  const margin = { top: 15, right: 20, bottom: 75, left: 90 };
+  const innerW = width - margin.left - margin.right;
+  const innerH = height - margin.top - margin.bottom;
+
+  const svg = d3.select("#v3-svg").attr("viewBox", `0 0 ${width} ${height}`).style("width", "100%");
+  svg.selectAll("*").remove();
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+
+  const keys = [];
+  VEHICLES.forEach(v1 => VEHICLES.forEach(v2 => keys.push(`${v1}|${v2}`)));
+  const { cells, n, N } = computeDiff(keys, d => `${d.v1}|${d.v2}`, rawData.filter(matchTime));
+  cells.forEach(c => { const [v1, v2] = c.key.split("|"); c.v1 = v1; c.v2 = v2; });
+
+  d3.select("#v3-subtitle").text(
+    `差異模式：${id}（${n} 件）各碰撞組合占比 ÷ 全市占比｜粗框＝統計顯著`);
+
+  const x = d3.scaleBand().domain(VEHICLES).range([0, innerW]).padding(0.06);
+  const y = d3.scaleBand().domain(VEHICLES).range([0, innerH]).padding(0.06);
+  const sp = appState.selectedVehiclePair;
+  const isSel = c => sp && sp.v1 === c.v1 && sp.v2 === c.v2;
+
+  const cellG = g.selectAll("g.dcell").data(cells).enter().append("g")
+    .attr("transform", c => `translate(${x(c.v2)},${y(c.v1)})`)
+    .style("cursor", "pointer")
+    .on("mousemove", c => showTooltip(d3.event,
+      diffTooltip(`${c.v1} × ${c.v2}`, c, n, N) + "<br><span style='color:#93c5fd;'>點擊可篩選此碰撞組合</span>"))
+    .on("mouseleave", hideTooltip)
+    .on("click", c => {
+      appState.selectedVehiclePair = isSel(c) ? null : { v1: c.v1, v2: c.v2 };
+      updateAllViews();
+    });
+  cellG.append("rect")
+    .attr("width", x.bandwidth()).attr("height", y.bandwidth())
+    .attr("fill", liftFill)
+    .attr("stroke", c => isSel(c) ? "#2563eb" : c.sig ? "#111827" : "#ffffff")
+    .attr("stroke-width", c => isSel(c) ? 3.5 : c.sig ? 2.5 : 1);
+  cellG.filter(c => c.k > 0).append("text")
+    .attr("x", x.bandwidth() / 2).attr("y", y.bandwidth() / 2 - 2)
+    .attr("text-anchor", "middle").attr("font-size", "12px")
+    .attr("font-weight", c => c.sig ? "bold" : "normal")
+    .attr("fill", liftTextColor)
+    .attr("pointer-events", "none")
+    .text(c => `${c.lift.toFixed(1)}×`);
+  cellG.filter(c => c.k > 0).append("text")
+    .attr("x", x.bandwidth() / 2).attr("y", y.bandwidth() / 2 + 11)
+    .attr("text-anchor", "middle").attr("font-size", "10px")
+    .attr("fill", liftTextColor)
+    .attr("pointer-events", "none")
+    .text(c => `${c.k} 件`);
+
+  g.append("g")
+    .attr("transform", `translate(0,${innerH})`)
+    .call(d3.axisBottom(x))
+    .selectAll("text")
+    .attr("transform", "rotate(-20)")
+    .style("text-anchor", "end");
+  g.append("g").call(d3.axisLeft(y));
+
+  drawLiftLegend(svg, margin.left, height - 14, innerW);
+}
+
+// V4 上方：選定熱點的肇因組成 vs 全市（T3 的「肇因」部分）
+function renderV4Cause() {
+  const box = d3.select("#v4-cause");
+  box.html("");
+  const id = appState.hotspotId;
+  if (id === "ALL") {
+    box.append("div").attr("class", "cause-hint")
+      .text("選定熱點後，這裡會顯示它的肇因組成與全市的差異（附顯著性檢定）");
+    return;
+  }
+
+  const { cells, n, N } = computeDiff(CAUSES, d => d.cause_group, getCrossFilteredData());
+  cells.sort((a, b) => (b.e > 0 ? b.lift : 0) - (a.e > 0 ? a.lift : 0));
+
+  const rowH = 19, width = 560;
+  const margin = { top: 56, right: 150, bottom: 4, left: 96 };
+  const innerW = width - margin.left - margin.right;
+  const innerH = cells.length * rowH;
+  const svg = box.append("svg")
+    .attr("viewBox", `0 0 ${width} ${margin.top + innerH + margin.bottom}`)
+    .style("width", "100%");
+  svg.append("text").attr("x", 0).attr("y", 13).attr("font-size", "13px").attr("font-weight", "bold")
+    .text(`肇因差異：${id}（${n} 件）`);
+  svg.append("text").attr("x", 0).attr("y", 28).attr("font-size", "11px").attr("fill", "#6b7280")
+    .text("長條＝Lift（對數軸，1× = 全市平均）；顏色與粗框的意義同 V2/V3");
+
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+  const x = d3.scaleLog().domain([LIFT_MIN, 8]).range([0, innerW]).clamp(true);
+  const y = d3.scaleBand().domain(cells.map(c => c.key)).range([0, innerH]).padding(0.18);
+
+  g.append("g")
+    .call(d3.axisTop(x).tickValues([0.25, 0.5, 1, 2, 4, 8]).tickFormat(v => `${v}×`).tickSize(3))
+    .style("font-size", "10px");
+  g.append("line").attr("x1", x(1)).attr("x2", x(1)).attr("y1", 0).attr("y2", innerH)
+    .attr("stroke", "#6b7280").attr("stroke-dasharray", "3,2");
+
+  const row = g.selectAll("g.crow").data(cells).enter().append("g")
+    .attr("transform", c => `translate(0,${y(c.key)})`)
+    .on("mousemove", c => showTooltip(d3.event, diffTooltip(c.key, c, n, N)))
+    .on("mouseleave", hideTooltip);
+  const xl = c => x(Math.max(c.lift, LIFT_MIN));
+  row.append("rect")
+    .attr("x", c => Math.min(x(1), xl(c)))
+    .attr("width", c => c.e > 0 ? Math.max(1.5, Math.abs(xl(c) - x(1))) : 0)
+    .attr("height", y.bandwidth())
+    .attr("fill", liftFill)
+    .attr("stroke", c => c.sig ? "#111827" : "none")
+    .attr("stroke-width", 1.5);
+  row.append("text")
+    .attr("x", -6).attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
+    .attr("text-anchor", "end").attr("font-size", "11px")
+    .attr("font-weight", c => c.sig ? "bold" : "normal")
+    .text(c => c.key);
+  row.append("text")
+    .attr("x", innerW + 6).attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
+    .attr("font-size", "11px")
+    .attr("font-weight", c => c.sig ? "bold" : "normal")
+    .attr("fill", c => c.sig ? "#111827" : "#6b7280")
+    .text(c => `${c.k} 件（期望 ${c.e.toFixed(1)}）`);
+}
+
+// =========================================================
 // 6. V4：熱點排行與細節比較（右下 4）
 // =========================================================
 function renderV4() {
@@ -787,8 +1126,10 @@ function renderV4() {
   rows.sort((a, b) => appState.metric === "count" ? b.count - a.count : b.severity - a.severity);
 
   const maxScore = d3.max(rows, d => appState.metric === "count" ? d.count : d.severity) || 1;
+  renderV4Cause();
   const container = d3.select("#v4-content");
   container.html("");
+  container.style("max-height", appState.hotspotId === "ALL" ? "330px" : "180px");
 
   const table = container.append("table").attr("class", "rank-table");
   const thead = table.append("thead").append("tr");
@@ -867,7 +1208,8 @@ function updateAllViews() {
 
   const parts = [];
   if (appState.hotspotId !== "ALL") parts.push(`熱點：${appState.hotspotId}`);
-  if (appState.selectedTimeCell) parts.push(`時段：${DAYS[appState.selectedTimeCell.day]} ${appState.selectedTimeCell.hour}:00`);
+  const tc = appState.selectedTimeCell;
+  if (tc) parts.push(tc.coarse ? `時段：${DAYTYPES[tc.weekend]} ${PERIODS[tc.period].name}` : `時段：${DAYS[tc.day]} ${tc.hour}:00`);
   if (appState.selectedVehiclePair) parts.push(`車種：${appState.selectedVehiclePair.v1} × ${appState.selectedVehiclePair.v2}`);
   d3.select("#filterStatus").text(parts.length ? "目前篩選 → " + parts.join(" | ") : "");
 }
