@@ -1,0 +1,1445 @@
+<!DOCTYPE html>
+<html lang="zh-Hant">
+<head>
+  <meta charset="UTF-8">
+  <title>CRASH: Crash Risk Analysis of Spatiotemporal Hotspots</title>
+  <!-- 依規定離線載入本機端 d3.js (v5) -->
+  <script src="d3.v5.min.js"></script>
+  <style>
+    :root {
+      --bg: #f1f5f9;
+      --surface: #ffffff;
+      --surface-alt: #f8fafc;
+      --border: #cbd5e1;
+      --text: #0f172a;
+      --text-muted: #475569;
+      --accent: #2563eb;
+      --accent-soft: #dbeafe;
+      --danger: #dc2626;
+      --map-bg: #f8fafc;
+      --map-land: #e2e8f0;
+      --map-stroke: #cbd5e1;
+      --cell-empty: #f1f5f9;
+      --shadow: 0 2px 6px rgba(15, 23, 42, 0.06);
+      --row-hover: #f1f5f9;
+      --bar-bg: #e2e8f0;
+      --bar-fill: #ea580c;
+    }
+
+    body.dark {
+      --bg: #0b1120;
+      --surface: #131c31;
+      --surface-alt: #1e293b;
+      --border: #26354d;
+      --text: #f1f5f9;
+      --text-muted: #94a3b8;
+      --accent: #3b82f6;
+      --accent-soft: rgba(59, 130, 246, 0.22);
+      --danger: #f87171;
+      --map-bg: #0f172a;
+      --map-land: #1e293b;
+      --map-stroke: #334155;
+      --cell-empty: #1e293b;
+      --shadow: 0 4px 14px rgba(0, 0, 0, 0.35);
+      --row-hover: #1e293b;
+      --bar-bg: #1e293b;
+      --bar-fill: #f97316;
+    }
+
+    * { box-sizing: border-box; }
+
+    body {
+      font-family: "Inter", Arial, "Microsoft JhengHei", sans-serif;
+      margin: 18px 24px;
+      background-color: var(--bg);
+      color: var(--text);
+      transition: background-color 0.25s, color 0.25s;
+    }
+
+    header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+
+    header h1 {
+      font-size: 24px;
+      margin: 0 0 3px 0;
+      letter-spacing: -0.02em;
+    }
+
+    header .subtitle {
+      font-size: 13.5px;
+      color: var(--text-muted);
+      margin: 0;
+    }
+
+    .theme-toggle {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 7px 14px;
+      border-radius: 999px;
+      border: 1px solid var(--border);
+      background: var(--surface);
+      color: var(--text);
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      box-shadow: var(--shadow);
+      transition: all 0.2s;
+    }
+
+    .theme-toggle:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* 控制列 */
+    .controls {
+      display: flex;
+      gap: 18px;
+      align-items: center;
+      background: var(--surface);
+      padding: 12px 18px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      margin-bottom: 14px;
+      flex-wrap: wrap;
+      font-size: 13.5px;
+      box-shadow: var(--shadow);
+    }
+
+    .controls label {
+      font-weight: bold;
+      margin-right: 5px;
+      color: var(--text);
+    }
+
+    .controls select, .controls button {
+      font-size: 13px;
+      padding: 6px 10px;
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      background: var(--surface-alt);
+      color: var(--text);
+      outline: none;
+    }
+
+    .controls button {
+      cursor: pointer;
+      font-weight: bold;
+    }
+
+    .controls button:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    #filterStatus {
+      font-size: 13px;
+      font-weight: bold;
+      color: var(--accent);
+      margin-left: auto;
+    }
+
+
+    /* 篩選標籤列 (Filter Chips) */
+    .filter-bar {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+      min-height: 30px;
+      padding: 6px 14px;
+      background: var(--surface);
+      border: 1px dashed var(--border);
+      border-radius: 10px;
+      font-size: 13px;
+    }
+    .filter-bar-label {
+      font-weight: bold;
+      color: var(--text-muted);
+      margin-right: 4px;
+    }
+    .filter-empty {
+      color: var(--text-muted);
+      font-style: italic;
+    }
+    .filter-chip {
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      border: 1px solid var(--accent);
+      color: var(--text);
+      font-weight: 600;
+      font-size: 12.5px;
+    }
+    .filter-chip button {
+      background: none;
+      border: none;
+      color: var(--text);
+      font-size: 13px;
+      font-weight: bold;
+      cursor: pointer;
+      padding: 0 2px;
+      line-height: 1;
+      opacity: 0.75;
+    }
+    .filter-chip button:hover {
+      opacity: 1;
+      color: var(--danger);
+    }
+    .clear-all-chip {
+      margin-left: auto;
+      padding: 4px 12px;
+      border-radius: 999px;
+      border: 1px solid var(--danger);
+      background: transparent;
+      color: var(--danger);
+      font-size: 12px;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .clear-all-chip:hover {
+      background: var(--danger);
+      color: #fff;
+    }
+
+    /* C. KPI 摘要卡片列 */
+    .kpi-row {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 14px;
+      margin-bottom: 16px;
+    }
+
+    .kpi-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 12px 16px;
+      box-shadow: var(--shadow);
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .kpi-label {
+      font-size: 12px;
+      font-weight: bold;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--text-muted);
+      margin-bottom: 4px;
+    }
+
+    .kpi-value {
+      font-size: 24px;
+      font-weight: 800;
+      color: var(--text);
+      line-height: 1.15;
+    }
+
+    .kpi-value.danger { color: var(--danger); }
+    .kpi-value.accent { color: var(--accent); }
+
+    .kpi-sub {
+      font-size: 11.5px;
+      color: var(--text-muted);
+      margin-top: 2px;
+    }
+
+    /* 2x2 四宮格排版 */
+    .dashboard {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      grid-template-rows: auto auto;
+      gap: 16px;
+    }
+
+    .chart-card {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: 10px;
+      padding: 14px 16px;
+      box-shadow: var(--shadow);
+      position: relative;
+      display: flex;
+      flex-direction: column;
+    }
+
+    .chart-header {
+      position: relative;
+      margin-bottom: 8px;
+    }
+
+    .chart-title {
+      font-size: 16.5px;
+      font-weight: bold;
+      text-align: center;
+      margin-bottom: 2px;
+    }
+
+    .chart-subtitle {
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    .mini-btn {
+      position: absolute;
+      right: 0;
+      top: 0;
+      font-size: 11.5px;
+      padding: 3px 9px;
+      border-radius: 5px;
+      border: 1px solid var(--border);
+      background: var(--surface-alt);
+      color: var(--text);
+      cursor: pointer;
+    }
+
+    .mini-btn:hover {
+      border-color: var(--accent);
+      color: var(--accent);
+    }
+
+    /* V1 地圖樣式 */
+    .hotspot-circle {
+      cursor: pointer;
+      transition: stroke-width 0.15s, fill-opacity 0.2s, filter 0.2s;
+    }
+    .hotspot-circle:hover,
+    .hotspot-circle.hovered {
+      stroke-width: 3.5px !important;
+      filter: drop-shadow(0 0 8px rgba(249, 115, 22, 0.75));
+    }
+    .hotspot-circle.selected {
+      stroke: var(--text) !important;
+      stroke-width: 3.5px;
+      stroke-dasharray: 6, 3;
+    }
+
+    /* V2 / V3 矩陣樣式 */
+    .cell {
+      stroke: var(--surface);
+      stroke-width: 1px;
+      cursor: pointer;
+      transition: stroke-width 0.1s;
+    }
+    .cell:hover {
+      stroke: var(--text);
+      stroke-width: 2px;
+    }
+    .cell.selected {
+      stroke: var(--text);
+      stroke-width: 2.5px;
+    }
+
+    /* V4 排行榜表格樣式 */
+    .rank-table {
+      width: 100%;
+      border-collapse: collapse;
+      font-size: 13px;
+    }
+    .rank-table th, .rank-table td {
+      padding: 9px 8px;
+      border-bottom: 1px solid var(--border);
+      text-align: left;
+    }
+    .rank-table th {
+      background-color: var(--surface-alt);
+      font-weight: bold;
+      color: var(--text-muted);
+      position: sticky;
+      top: 0;
+      z-index: 2;
+    }
+    .rank-row {
+      cursor: pointer;
+      transition: background-color 0.15s;
+    }
+    .rank-row:hover,
+    .rank-row.hovered {
+      background-color: var(--row-hover);
+    }
+    .rank-row.selected {
+      background-color: var(--accent-soft);
+      font-weight: bold;
+    }
+    .bar-bg {
+      width: 100%;
+      height: 10px;
+      background: var(--bar-bg);
+      border-radius: 5px;
+      overflow: hidden;
+    }
+    .bar-fill {
+      height: 100%;
+      border-radius: 5px;
+      transition: width 0.35s ease, background-color 0.25s;
+    }
+
+    /* 座標軸與圖例文字顏色 */
+    svg text {
+      fill: var(--text);
+    }
+    svg .domain, svg .tick line {
+      stroke: var(--border);
+    }
+
+    /* Tooltip */
+    .tooltip {
+      position: fixed;
+      pointer-events: none;
+      background: rgba(15, 23, 42, 0.96);
+      color: #f8fafc;
+      padding: 10px 14px;
+      border-radius: 8px;
+      border: 1px solid #334155;
+      font-size: 12.5px;
+      line-height: 1.55;
+      opacity: 0;
+      transition: opacity 0.1s;
+      z-index: 100;
+      box-shadow: 0 8px 20px rgba(0,0,0,0.35);
+    }
+
+    @media (max-width: 1024px) {
+      .dashboard { grid-template-columns: 1fr; }
+      .kpi-row { grid-template-columns: repeat(2, 1fr); }
+    }
+  </style>
+</head>
+<body class="dark">
+
+  <header>
+    <div>
+      <h1>CRASH: Crash Risk Analysis of Spatiotemporal Hotspots</h1>
+      <p class="subtitle">Visual Diagnosis and Prioritization of Urban Traffic Accident Hotspots</p>
+    </div>
+    <button class="theme-toggle" id="themeToggleBtn">☀️ Light Mode</button>
+  </header>
+
+  <!-- 全域控制列 (Bilingual EN / ZH) -->
+  <div class="controls">
+    <div>
+      <label for="hotspotSelect">Hotspot / 選定熱點：</label>
+      <select id="hotspotSelect">
+        <option value="ALL">All City Baseline / 全市基準</option>
+      </select>
+    </div>
+    <div>
+      <label for="metricSelect">Metric / 指標：</label>
+      <select id="metricSelect">
+        <option value="count">Accident Count / 事故件數</option>
+        <option value="severity">Severity Score / 嚴重度加權 (D×W + I×1)</option>
+      </select>
+    </div>
+    <div>
+      <label for="deathWeightSlider">Death Weight (W) / 死亡權重：<span id="deathWeightVal">3</span></label>
+      <input type="range" id="deathWeightSlider" min="1" max="10" value="3">
+    </div>
+    <button id="resetFilterBtn">Clear Filters / 清除篩選</button>
+    
+  </div>
+
+  <!-- 篩選標籤列 (Filter Chips) -->
+  <div class="filter-bar" id="filterBar">
+    <span class="filter-bar-label">Active Filters / 目前條件：</span>
+    <span class="filter-empty">No active filters (Showing all city data)</span>
+  </div>
+
+  <!-- C. KPI 摘要卡片列 -->
+  <div class="kpi-row">
+    <div class="kpi-card">
+      <div class="kpi-label">Filtered Cases / 篩選件數</div>
+      <div class="kpi-value" id="kpi-cases">0</div>
+      <div class="kpi-sub" id="kpi-cases-sub">of total dataset</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Fatalities (A1) / 死亡人數</div>
+      <div class="kpi-value danger" id="kpi-deaths">0</div>
+      <div class="kpi-sub" id="kpi-deaths-sub">Weight W = 3</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Injuries (A2) / 受傷人數</div>
+      <div class="kpi-value" id="kpi-injuries">0</div>
+      <div class="kpi-sub">Weight = 1</div>
+    </div>
+    <div class="kpi-card">
+      <div class="kpi-label">Top Risk Hotspot / 最高風險熱點</div>
+      <div class="kpi-value accent" id="kpi-top-hs">-</div>
+      <div class="kpi-sub" id="kpi-top-hs-sub">Based on current metric</div>
+    </div>
+  </div>
+
+  <!-- 2×2 四宮格視圖 -->
+  <div class="dashboard">
+    <!-- 左上 1：V1 空間分布與熱點地圖 -->
+    <div class="chart-card" id="v1-container">
+      <div class="chart-header">
+        <div class="chart-title">V1: Spatial Distribution &amp; Hotspots Map</div>
+        <div class="chart-subtitle" id="v1-subtitle">Offline Taipei District Map • Scroll to zoom/pan • Click circle to diagnose</div>
+        <button class="mini-btn" id="resetZoomBtn">Reset Zoom</button>
+      </div>
+      <svg id="v1-svg"></svg>
+    </div>
+
+    <!-- 右上 2：V2 7×24 時段熱度矩陣 + 邊際長條圖 -->
+    <div class="chart-card" id="v2-container">
+      <div class="chart-header">
+        <div class="chart-title">V2: 7×24 Temporal Heatmap &amp; Marginals</div>
+        <div class="chart-subtitle" id="v2-subtitle">Baseline Mode: City-wide distribution</div>
+      </div>
+      <svg id="v2-svg"></svg>
+    </div>
+
+    <!-- 左下 3：V3 車種碰撞組合矩陣 -->
+    <div class="chart-card" id="v3-container">
+      <div class="chart-header">
+        <div class="chart-title">V3: Vehicle Collision Matrix</div>
+        <div class="chart-subtitle" id="v3-subtitle">Baseline Mode: City-wide collision pairs</div>
+      </div>
+      <svg id="v3-svg"></svg>
+    </div>
+
+    <!-- 右下 4：V4 熱點排行與細節比較 -->
+    <div class="chart-card" id="v4-container">
+      <div class="chart-header">
+        <div class="chart-title">V4: Hotspot Ranking &amp; Comparison</div>
+        <div class="chart-subtitle" id="v4-subtitle">Hover row to highlight on map • Click to sync across views</div>
+      </div>
+      <div id="v4-content" style="overflow-y:auto; max-height:330px;"></div>
+    </div>
+  </div>
+
+  <div class="tooltip" id="tooltip"></div>
+
+<script>
+// =========================================================
+// 1. 全域常數與離線台北市簡化 GeoJSON 輪廓（支援真實底圖無須 CDN）
+// =========================================================
+const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+const DAYS_ZH = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
+const HOURS = d3.range(0, 24);
+const VEHICLES = ["Scooter", "Car", "Bus/Truck", "Pedestrian", "Bicycle", "Other"];
+
+const VEHICLE_ZH_TO_EN = {
+  "機車": "Scooter", "小客車": "Car", "大貨車/公車": "Bus/Truck",
+  "大客車": "Bus/Truck", "大貨車": "Bus/Truck",
+  "行人": "Pedestrian", "腳踏車": "Bicycle", "自行車": "Bicycle", "其他": "Other"
+};
+const VEHICLE_EN_TO_ZH = {
+  "Scooter": "機車", "Car": "小客車", "Bus/Truck": "大貨車/公車",
+  "Pedestrian": "行人", "Bicycle": "腳踏車", "Other": "其他"
+};
+
+const DEFAULT_HOTSPOT_META = {
+  "H1": { name: "H1: Late-Night Scooter Risk", district: "Zhongshan / Datong" },
+  "H2": { name: "H2: Heavy Vehicle Corridor", district: "Nangang / Neihu" },
+  "H3": { name: "H3: Peak-Hour Minor Injuries", district: "Xinyi / Da'an" }
+};
+
+// 輕量級離線台北市主要市區行政區簡化輪廓（若組員另有完整 taipei.geojson 可直接在 init() 替換）
+const TAIPEI_SIMPLIFIED_GEOJSON = {
+  type: "FeatureCollection",
+  features: [
+    { type: "Feature", properties: { name: "Datong / Zhongshan" }, geometry: { type: "Polygon", coordinates: [[[121.505, 25.048], [121.545, 25.048], [121.548, 25.082], [121.515, 25.085], [121.502, 25.068], [121.505, 25.048]]] } },
+    { type: "Feature", properties: { name: "Wanhua / Zhongzheng" }, geometry: { type: "Polygon", coordinates: [[[121.488, 25.016], [121.530, 25.014], [121.535, 25.048], [121.505, 25.048], [121.490, 25.038], [121.488, 25.016]]] } },
+    { type: "Feature", properties: { name: "Da'an" }, geometry: { type: "Polygon", coordinates: [[[121.525, 25.010], [121.560, 25.010], [121.558, 25.045], [121.528, 25.045], [121.525, 25.010]]] } },
+    { type: "Feature", properties: { name: "Songshan" }, geometry: { type: "Polygon", coordinates: [[[121.545, 25.045], [121.580, 25.045], [121.578, 25.072], [121.545, 25.070], [121.545, 25.045]]] } },
+    { type: "Feature", properties: { name: "Xinyi" }, geometry: { type: "Polygon", coordinates: [[[121.558, 25.012], [121.592, 25.014], [121.590, 25.048], [121.558, 25.045], [121.558, 25.012]]] } },
+    { type: "Feature", properties: { name: "Neihu" }, geometry: { type: "Polygon", coordinates: [[[121.565, 25.060], [121.622, 25.060], [121.615, 25.095], [121.562, 25.092], [121.565, 25.060]]] } },
+    { type: "Feature", properties: { name: "Nangang" }, geometry: { type: "Polygon", coordinates: [[[121.582, 25.030], [121.628, 25.032], [121.625, 25.062], [121.580, 25.060], [121.582, 25.030]]] } },
+    { type: "Feature", properties: { name: "Shilin (South)" }, geometry: { type: "Polygon", coordinates: [[[121.500, 25.080], [121.555, 25.080], [121.562, 25.102], [121.495, 25.100], [121.500, 25.080]]] } }
+  ]
+};
+
+const appState = {
+  hotspotId: "ALL",
+  metric: "count",
+  selectedTimeCell: null,
+  selectedVehiclePair: null,
+  deathWeight: 3,
+  injuryWeight: 1,
+  hoveredHotspotId: null
+};
+
+let rawData = [];
+let hotspots = [];
+let v1ZoomBehavior = null;
+let v1SvgRef = null;
+let v1MapGRef = null;
+let prevKPI = { cases: 0, deaths: 0, injuries: 0 };
+
+// =========================================================
+// 2. 資料標準化與載入入口
+// =========================================================
+function normalizeVehicle(v) {
+  if (!v) return "Other";
+  if (VEHICLE_ZH_TO_EN[v]) return VEHICLE_ZH_TO_EN[v];
+  if (VEHICLES.includes(v)) return v;
+  return "Other";
+}
+
+function normalizePair(rawV1, rawV2) {
+  const e1 = normalizeVehicle(rawV1);
+  const e2 = normalizeVehicle(rawV2);
+  return (VEHICLES.indexOf(e1) <= VEHICLES.indexOf(e2)) ? { v1: e1, v2: e2 } : { v1: e2, v2: e1 };
+}
+
+function computeHotspotsFromData(data) {
+  const grouped = d3.nest()
+    .key(d => d.hotspot_id)
+    .entries(data.filter(d => d.hotspot_id !== null && d.hotspot_id !== undefined && d.hotspot_id !== ""));
+
+  return grouped.map(g => {
+    const id = g.key;
+    const pts = g.values;
+    const lon = d3.mean(pts, d => d.lon);
+    const lat = d3.mean(pts, d => d.lat);
+    const dists = pts.map(d => Math.hypot(d.lon - lon, d.lat - lat));
+    const maxDist = d3.quantile(dists.sort(d3.ascending), 0.9) || 0.01;
+    const radius = Math.max(0.008, Math.min(0.02, maxDist * 1.15));
+    const meta = DEFAULT_HOTSPOT_META[id] || { name: `${id}: Hotspot Cluster`, district: `n=${pts.length} cases` };
+    return { id, name: meta.name, district: meta.district, lon, lat, radius };
+  }).sort((a, b) => a.id.localeCompare(b.id));
+}
+
+function populateHotspotSelect() {
+  const select = d3.select("#hotspotSelect");
+  select.selectAll("option.hs-opt").remove();
+  select.selectAll("option.hs-opt")
+    .data(hotspots)
+    .enter()
+    .append("option")
+    .attr("class", "hs-opt")
+    .attr("value", d => d.id)
+    .text(d => d.name);
+}
+
+async function init() {
+  // 【正式匯入時】打開這行並註解掉 generateMockData()：
+  // let loaded = await d3.json("accidents.json");
+
+  let loaded = generateMockData(3000);
+
+  rawData = loaded.map((d, i) => {
+    const pair = normalizePair(d.v1, d.v2);
+    return {
+      id: d.id || `A${i}`,
+      lon: +d.lon,
+      lat: +d.lat,
+      day: +d.day,
+      hour: +d.hour,
+      v1: pair.v1,
+      v2: pair.v2,
+      deaths: +d.deaths || 0,
+      injuries: +d.injuries || 0,
+      hotspot_id: d.hotspot_id || null
+    };
+  });
+
+  hotspots = computeHotspotsFromData(rawData);
+  populateHotspotSelect();
+  bindUIEvents();
+  updateAllViews();
+}
+
+function getWeight(d) {
+  if (appState.metric === "count") return 1;
+  return d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
+}
+
+function getCrossFilteredData() {
+  return rawData.filter(d => {
+    if (appState.selectedTimeCell) {
+      if (d.day !== appState.selectedTimeCell.day || d.hour !== appState.selectedTimeCell.hour) return false;
+    }
+    if (appState.selectedVehiclePair) {
+      const p = appState.selectedVehiclePair;
+      if (d.v1 !== p.v1 || d.v2 !== p.v2) return false;
+    }
+    return true;
+  });
+}
+
+// =========================================================
+// E. 雙向 Hover 高亮連動（V1 ↔ V4）
+// =========================================================
+function setHoveredHotspot(id) {
+  appState.hoveredHotspotId = id;
+  d3.selectAll(".hotspot-circle").classed("hovered", d => id && d.id === id);
+  d3.selectAll(".rank-row").classed("hovered", d => id && d.id === id);
+}
+
+// =========================================================
+// C. KPI 摘要卡片更新（含 D3 Transition 數字滾動動畫）
+// =========================================================
+function animateNumber(selector, fromVal, toVal) {
+  d3.select(selector)
+    .transition()
+    .duration(400)
+    .tween("text", function() {
+      const i = d3.interpolateRound(fromVal, toVal);
+      return function(t) { this.textContent = i(t).toLocaleString(); };
+    });
+}
+
+function updateKPIs() {
+  const crossFiltered = getCrossFilteredData();
+  const activeSubset = appState.hotspotId === "ALL"
+    ? crossFiltered
+    : crossFiltered.filter(d => d.hotspot_id === appState.hotspotId);
+
+  const cases = activeSubset.length;
+  const deaths = d3.sum(activeSubset, d => d.deaths);
+  const injuries = d3.sum(activeSubset, d => d.injuries);
+
+  animateNumber("#kpi-cases", prevKPI.cases, cases);
+  animateNumber("#kpi-deaths", prevKPI.deaths, deaths);
+  animateNumber("#kpi-injuries", prevKPI.injuries, injuries);
+  prevKPI = { cases, deaths, injuries };
+
+  const pct = rawData.length > 0 ? ((cases / rawData.length) * 100).toFixed(1) : "0.0";
+  d3.select("#kpi-cases-sub").text(`${pct}% of ${rawData.length.toLocaleString()} total cases`);
+  d3.select("#kpi-deaths-sub").text(`Weight W = ${appState.deathWeight} • ${appState.hotspotId === "ALL" ? "City-wide" : appState.hotspotId}`);
+
+  // 計算當前最高風險熱點
+  const hsScores = hotspots.map(h => {
+    const items = crossFiltered.filter(d => d.hotspot_id === h.id);
+    const val = d3.sum(items, d => getWeight(d));
+    return { id: h.id, name: h.name, val };
+  }).sort((a, b) => b.val - a.val);
+
+  if (hsScores.length > 0 && hsScores[0].val > 0) {
+    d3.select("#kpi-top-hs").text(hsScores[0].id);
+    d3.select("#kpi-top-hs-sub").text(
+      appState.metric === "count" ? `${hsScores[0].val} cases` : `${hsScores[0].val} severity pts`
+    );
+  } else {
+    d3.select("#kpi-top-hs").text("N/A");
+    d3.select("#kpi-top-hs-sub").text("No matching cases");
+  }
+}
+
+// =========================================================
+// 3. V1：事故空間分布與離線台北市底圖（左上 1）
+// =========================================================
+function renderV1() {
+  const filtered = getCrossFilteredData();
+  const width = 560, height = 310;
+
+  const svg = d3.select("#v1-svg")
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .style("width", "100%")
+    .style("background", "var(--map-bg)")
+    .style("border", "1px solid var(--border)")
+    .style("border-radius", "6px");
+
+  // 僅在第一次初始化容器與 Zoom
+  if (!v1MapGRef) {
+    v1SvgRef = svg;
+    v1MapGRef = svg.append("g").attr("class", "map-root");
+    v1MapGRef.append("g").attr("class", "geo-layer");
+    v1MapGRef.append("g").attr("class", "dots-layer");
+    v1MapGRef.append("g").attr("class", "hs-layer");
+    v1MapGRef.append("g").attr("class", "label-layer");
+
+    v1ZoomBehavior = d3.zoom()
+      .scaleExtent([0.8, 6])
+      .on("zoom", () => {
+        v1MapGRef.attr("transform", d3.event.transform);
+      });
+    svg.call(v1ZoomBehavior);
+  }
+
+  // D3 Geo Mercator 投影（自動貼合離線台北市 GeoJSON）
+  const projection = d3.geoMercator().fitExtent([[18, 12], [width - 18, height - 12]], TAIPEI_SIMPLIFIED_GEOJSON);
+  const pathGen = d3.geoPath().projection(projection);
+
+  // 繪製離線行政區底圖
+  const geoLayer = v1MapGRef.select(".geo-layer");
+  const districts = geoLayer.selectAll("path.district").data(TAIPEI_SIMPLIFIED_GEOJSON.features);
+  districts.enter()
+    .append("path")
+    .attr("class", "district")
+    .merge(districts)
+    .attr("d", pathGen)
+    .attr("fill", "var(--map-land)")
+    .attr("stroke", "var(--map-stroke)")
+    .attr("stroke-width", 1.2);
+
+  // 行政區淡色文字標籤
+  const distLabels = geoLayer.selectAll("text.dist-label").data(TAIPEI_SIMPLIFIED_GEOJSON.features);
+  distLabels.enter()
+    .append("text")
+    .attr("class", "dist-label")
+    .merge(distLabels)
+    .attr("transform", d => `translate(${pathGen.centroid(d)})`)
+    .attr("text-anchor", "middle")
+    .attr("font-size", "9px")
+    .attr("opacity", 0.45)
+    .style("pointer-events", "none")
+    .text(d => d.properties.name);
+
+  // 計算熱點統計
+  const hsStats = {};
+  hotspots.forEach(h => hsStats[h.id] = { count: 0, deaths: 0, injuries: 0, sev: 0 });
+  filtered.forEach(d => {
+    if (d.hotspot_id && hsStats[d.hotspot_id]) {
+      hsStats[d.hotspot_id].count += 1;
+      hsStats[d.hotspot_id].deaths += d.deaths;
+      hsStats[d.hotspot_id].injuries += d.injuries;
+      hsStats[d.hotspot_id].sev += d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
+    }
+  });
+
+  // 繪製事故點位
+  const dotPoints = filtered.slice(0, 1200);
+  const dots = v1MapGRef.select(".dots-layer").selectAll("circle.acc-dot").data(dotPoints, d => d.id);
+  dots.exit().remove();
+  dots.enter()
+    .append("circle")
+    .attr("class", "acc-dot")
+    .merge(dots)
+    .attr("cx", d => projection([d.lon, d.lat])[0])
+    .attr("cy", d => projection([d.lon, d.lat])[1])
+    .attr("r", d => d.deaths > 0 ? 3.2 : 1.9)
+    .attr("fill", d => d.deaths > 0 ? "#ef4444" : "#64748b")
+    .transition().duration(250)
+    .attr("fill-opacity", d => {
+      if (appState.hotspotId === "ALL") return d.deaths > 0 ? 0.88 : 0.35;
+      return d.hotspot_id === appState.hotspotId ? 0.9 : 0.08;
+    });
+
+  // 計算熱點半徑 (像素)
+  function getPxRadius(h) {
+    const p1 = projection([h.lon, h.lat]);
+    const p2 = projection([h.lon + h.radius, h.lat]);
+    return Math.max(12, Math.abs(p2[0] - p1[0]));
+  }
+
+  const maxSev = d3.max(hotspots, h => hsStats[h.id].sev) || 1;
+  const hsColor = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxSev]);
+
+  // 繪製 DBSCAN 熱點圈
+  const circles = v1MapGRef.select(".hs-layer").selectAll("circle.hotspot-circle").data(hotspots, d => d.id);
+  circles.exit().remove();
+  circles.enter()
+    .append("circle")
+    .on("mouseenter", d => setHoveredHotspot(d.id))
+    .on("mousemove", d => {
+      const s = hsStats[d.id];
+      showTooltip(d3.event, `
+        <b>${d.name}</b> (${d.district})<br>
+        Filtered Cases: <b>${s.count}</b><br>
+        Deaths / Injuries: <b>${s.deaths}</b> / ${s.injuries}<br>
+        Severity Score: <b>${s.sev}</b><br>
+        <span style="color:#93c5fd;">Click to toggle Lift Diagnosis Mode</span>
+      `);
+    })
+    .on("mouseleave", () => {
+      setHoveredHotspot(null);
+      hideTooltip();
+    })
+    .on("click", d => {
+      appState.hotspotId = (appState.hotspotId === d.id) ? "ALL" : d.id;
+      d3.select("#hotspotSelect").property("value", appState.hotspotId);
+      updateAllViews();
+    })
+    .merge(circles)
+    .attr("class", d => {
+      let cls = "hotspot-circle";
+      if (appState.hotspotId === d.id) cls += " selected";
+      if (appState.hoveredHotspotId === d.id) cls += " hovered";
+      return cls;
+    })
+    .attr("cx", d => projection([d.lon, d.lat])[0])
+    .attr("cy", d => projection([d.lon, d.lat])[1])
+    .attr("r", d => getPxRadius(d))
+    .transition().duration(350)
+    .attr("fill", d => hsColor(hsStats[d.id].sev))
+    .attr("fill-opacity", d => appState.hotspotId === "ALL" || appState.hotspotId === d.id ? 0.36 : 0.12)
+    .attr("stroke", d => hsColor(hsStats[d.id].sev))
+    .attr("stroke-width", 2.2);
+
+  // 熱點文字標籤
+  const labels = v1MapGRef.select(".label-layer").selectAll("text.hs-label").data(hotspots, d => d.id);
+  labels.exit().remove();
+  labels.enter()
+    .append("text")
+    .attr("class", "hs-label")
+    .style("pointer-events", "none")
+    .merge(labels)
+    .attr("x", d => projection([d.lon, d.lat])[0])
+    .attr("y", d => projection([d.lon, d.lat])[1] - getPxRadius(d) - 5)
+    .attr("text-anchor", "middle")
+    .attr("font-size", "12px")
+    .attr("font-weight", "bold")
+    .text(d => d.id);
+}
+
+// =========================================================
+// 4. V2：7×24 時段熱度矩陣 + G. 邊際長條圖（右上 2）
+// =========================================================
+function computeV2Matrix() {
+  const baseMap = new Map();
+  let baseTotal = 0;
+  const subMap = new Map();
+  let subTotal = 0;
+  const hourTotals = new Array(24).fill(0);
+  const dayTotals = new Array(7).fill(0);
+
+  rawData.forEach(d => {
+    if (appState.selectedVehiclePair) {
+      const p = appState.selectedVehiclePair;
+      if (d.v1 !== p.v1 || d.v2 !== p.v2) return;
+    }
+
+    const w = getWeight(d);
+    const key = `${d.day}-${d.hour}`;
+    baseMap.set(key, (baseMap.get(key) || 0) + w);
+    baseTotal += w;
+
+    if (appState.hotspotId === "ALL" || d.hotspot_id === appState.hotspotId) {
+      subMap.set(key, (subMap.get(key) || 0) + w);
+      subTotal += w;
+      hourTotals[d.hour] += w;
+      dayTotals[d.day] += w;
+    }
+  });
+
+  const cells = [];
+  for (let day = 0; day < 7; day++) {
+    for (let hour = 0; hour < 24; hour++) {
+      const key = `${day}-${hour}`;
+      const baseVal = baseMap.get(key) || 0;
+      const subVal = subMap.get(key) || 0;
+      const baseRatio = baseTotal > 0 ? baseVal / baseTotal : 0;
+      const subRatio = subTotal > 0 ? subVal / subTotal : 0;
+      const lift = (baseRatio > 0) ? (subRatio / baseRatio) : 0;
+      cells.push({ day, hour, value: subVal, baseValue: baseVal, lift });
+    }
+  }
+  return { cells, hourTotals, dayTotals };
+}
+
+function renderV2() {
+  const { cells, hourTotals, dayTotals } = computeV2Matrix();
+  const isDiffMode = appState.hotspotId !== "ALL";
+
+  d3.select("#v2-subtitle").text(
+    isDiffMode
+      ? `Lift Mode: ${appState.hotspotId} vs. Baseline (>1 Red = Higher, <1 Blue = Lower • Labels shown for Lift ≥ 1.8x)`
+      : `Baseline Mode: City-wide (${appState.metric === "count" ? "Count" : "Severity"}) + Hourly/Daily Marginals`
+  );
+
+  const width = 560, height = 310;
+  // 上方留空間給 24h 邊際長條圖，右側留空間給 7d 邊際長條圖
+  const margin = { top: 46, right: 56, bottom: 52, left: 44 };
+  const innerW = width - margin.left - margin.right;
+  const innerH = height - margin.top - margin.bottom;
+
+  const svg = d3.select("#v2-svg")
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .style("width", "100%");
+  svg.selectAll("*").remove();
+
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+  const x = d3.scaleBand().domain(HOURS).range([0, innerW]).padding(0.05);
+  const y = d3.scaleBand().domain(d3.range(7)).range([0, innerH]).padding(0.05);
+
+  const maxVal = d3.max(cells, d => d.value) || 1;
+  const colorScale = isDiffMode
+    ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
+    : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
+
+  // 主熱度矩陣
+  g.selectAll("rect.cell")
+    .data(cells)
+    .enter()
+    .append("rect")
+    .attr("class", d => {
+      const sel = appState.selectedTimeCell &&
+                  appState.selectedTimeCell.day === d.day &&
+                  appState.selectedTimeCell.hour === d.hour;
+      return sel ? "cell selected" : "cell";
+    })
+    .attr("x", d => x(d.hour))
+    .attr("y", d => y(d.day))
+    .attr("width", x.bandwidth())
+    .attr("height", y.bandwidth())
+    .attr("fill", d => d.value === 0 ? "var(--cell-empty)" : (isDiffMode ? colorScale(d.lift) : colorScale(d.value)))
+    .on("mousemove", d => {
+      showTooltip(d3.event, `
+        <b>${DAYS[d.day]} (${DAYS_ZH[d.day]}) ${d.hour}:00–${d.hour + 1}:00</b><br>
+        Value: <b>${d.value}</b><br>
+        ${isDiffMode ? `Baseline: ${d.baseValue}<br>Lift Score: <b>${d.lift.toFixed(2)}x</b>` : "Click to filter this time slot"}
+      `);
+    })
+    .on("mouseleave", hideTooltip)
+    .on("click", d => {
+      const same = appState.selectedTimeCell &&
+                   appState.selectedTimeCell.day === d.day &&
+                   appState.selectedTimeCell.hour === d.hour;
+      appState.selectedTimeCell = same ? null : { day: d.day, hour: d.hour };
+      updateAllViews();
+    });
+
+  // F. Lift 差異模式下，高於 1.8x 直接顯示小字標註
+  if (isDiffMode) {
+    g.selectAll("text.lift-tag")
+      .data(cells.filter(d => d.value > 0 && d.lift >= 1.8))
+      .enter()
+      .append("text")
+      .attr("x", d => x(d.hour) + x.bandwidth() / 2)
+      .attr("y", d => y(d.day) + y.bandwidth() / 2 + 3)
+      .attr("text-anchor", "middle")
+      .attr("font-size", "7.5px")
+      .attr("font-weight", "bold")
+      .style("fill", d => d.lift >= 2.0 ? "#ffffff" : "#111827")
+      .style("pointer-events", "none")
+      .text(d => d.lift.toFixed(1));
+  }
+
+  // G. 上方 24 小時邊際長條圖
+  const maxHour = d3.max(hourTotals) || 1;
+  const hScale = d3.scaleLinear().domain([0, maxHour]).range([0, 28]);
+  g.selectAll("rect.marginal-h")
+    .data(hourTotals)
+    .enter()
+    .append("rect")
+    .attr("x", (d, i) => x(i))
+    .attr("width", x.bandwidth())
+    .attr("y", -4)
+    .attr("height", 0)
+    .attr("fill", "var(--accent)")
+    .attr("opacity", 0.72)
+    .transition().duration(350)
+    .attr("y", d => -4 - hScale(d))
+    .attr("height", d => hScale(d));
+
+  // G. 右側 7 天邊際長條圖
+  const maxDay = d3.max(dayTotals) || 1;
+  const dScale = d3.scaleLinear().domain([0, maxDay]).range([0, 38]);
+  g.selectAll("rect.marginal-d")
+    .data(dayTotals)
+    .enter()
+    .append("rect")
+    .attr("x", innerW + 5)
+    .attr("y", (d, i) => y(i))
+    .attr("height", y.bandwidth())
+    .attr("width", 0)
+    .attr("fill", "var(--accent)")
+    .attr("opacity", 0.72)
+    .transition().duration(350)
+    .attr("width", d => dScale(d));
+
+  g.append("g").attr("transform", `translate(0,${innerH})`).call(d3.axisBottom(x).tickFormat(h => `${h}`));
+  g.append("g").call(d3.axisLeft(y).tickFormat(i => DAYS[i]));
+
+  drawHorizontalLegend(
+    svg, margin.left, height - 18, innerW, colorScale,
+    isDiffMode ? [0, 1.0, 2.5] : [0, maxVal],
+    isDiffMode ? "Lift Ratio (1.0 = City Baseline)" : (appState.metric === "count" ? "Accident Count" : "Severity Score")
+  );
+}
+
+// =========================================================
+// 5. V3：車種碰撞組合矩陣（左下 3 — 對稱合併 + F. 高值標註）
+// =========================================================
+function computeV3Matrix() {
+  const baseMap = new Map();
+  let baseTotal = 0;
+  const subMap = new Map();
+  let subTotal = 0;
+
+  rawData.forEach(d => {
+    if (appState.selectedTimeCell) {
+      if (d.day !== appState.selectedTimeCell.day || d.hour !== appState.selectedTimeCell.hour) return;
+    }
+
+    const w = getWeight(d);
+    const key = `${d.v1}|${d.v2}`;
+    baseMap.set(key, (baseMap.get(key) || 0) + w);
+    baseTotal += w;
+
+    if (appState.hotspotId === "ALL" || d.hotspot_id === appState.hotspotId) {
+      subMap.set(key, (subMap.get(key) || 0) + w);
+      subTotal += w;
+    }
+  });
+
+  const cells = [];
+  VEHICLES.forEach((v1, i) => {
+    VEHICLES.forEach((v2, j) => {
+      if (i > j) return;
+      const key = `${v1}|${v2}`;
+      const baseVal = baseMap.get(key) || 0;
+      const subVal = subMap.get(key) || 0;
+      const baseRatio = baseTotal > 0 ? baseVal / baseTotal : 0;
+      const subRatio = subTotal > 0 ? subVal / subTotal : 0;
+      const lift = (baseRatio > 0) ? (subRatio / baseRatio) : 0;
+      cells.push({ v1, v2, value: subVal, baseValue: baseVal, lift });
+    });
+  });
+  return cells;
+}
+
+function renderV3() {
+  const cells = computeV3Matrix();
+  const isDiffMode = appState.hotspotId !== "ALL";
+
+  d3.select("#v3-subtitle").text(
+    isDiffMode
+      ? `Lift Mode: ${appState.hotspotId} vs. Baseline (symmetric pairs merged)`
+      : `Baseline Mode: City-wide (${appState.metric === "count" ? "Count" : "Severity"}, symmetric pairs merged)`
+  );
+
+  const width = 520, height = 310;
+  const margin = { top: 14, right: 20, bottom: 70, left: 86 };
+  const innerW = width - margin.left - margin.right;
+  const innerH = height - margin.top - margin.bottom;
+
+  const svg = d3.select("#v3-svg")
+    .attr("viewBox", `0 0 ${width} ${height}`)
+    .style("width", "100%");
+  svg.selectAll("*").remove();
+
+  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
+  const x = d3.scaleBand().domain(VEHICLES).range([0, innerW]).padding(0.06);
+  const y = d3.scaleBand().domain(VEHICLES).range([0, innerH]).padding(0.06);
+
+  const maxVal = d3.max(cells, d => d.value) || 1;
+  const colorScale = isDiffMode
+    ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
+    : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
+
+  g.selectAll("rect.cell")
+    .data(cells)
+    .enter()
+    .append("rect")
+    .attr("class", d => {
+      const sel = appState.selectedVehiclePair &&
+                  appState.selectedVehiclePair.v1 === d.v1 &&
+                  appState.selectedVehiclePair.v2 === d.v2;
+      return sel ? "cell selected" : "cell";
+    })
+    .attr("x", d => x(d.v2))
+    .attr("y", d => y(d.v1))
+    .attr("width", x.bandwidth())
+    .attr("height", y.bandwidth())
+    .attr("fill", d => d.value === 0 ? "var(--cell-empty)" : (isDiffMode ? colorScale(d.lift) : colorScale(d.value)))
+    .on("mousemove", d => {
+      showTooltip(d3.event, `
+        <b>${d.v1} × ${d.v2}</b> (${VEHICLE_EN_TO_ZH[d.v1]} × ${VEHICLE_EN_TO_ZH[d.v2]})<br>
+        Value: <b>${d.value}</b><br>
+        ${isDiffMode ? `Baseline: ${d.baseValue}<br>Lift Score: <b>${d.lift.toFixed(2)}x</b>` : "Click to filter this collision pair"}
+      `);
+    })
+    .on("mouseleave", hideTooltip)
+    .on("click", d => {
+      const same = appState.selectedVehiclePair &&
+                   appState.selectedVehiclePair.v1 === d.v1 &&
+                   appState.selectedVehiclePair.v2 === d.v2;
+      appState.selectedVehiclePair = same ? null : { v1: d.v1, v2: d.v2 };
+      updateAllViews();
+    });
+
+  // F. 在格子中直接標註關鍵數值
+  g.selectAll("text.v3-val")
+    .data(cells.filter(d => d.value > 0))
+    .enter()
+    .append("text")
+    .attr("x", d => x(d.v2) + x.bandwidth() / 2)
+    .attr("y", d => y(d.v1) + y.bandwidth() / 2 + 4)
+    .attr("text-anchor", "middle")
+    .attr("font-size", "10px")
+    .attr("font-weight", "bold")
+    .style("pointer-events", "none")
+    .style("fill", d => {
+      if (isDiffMode) return (d.lift >= 1.9 || d.lift <= 0.35) ? "#ffffff" : "#0f172a";
+      return d.value > maxVal * 0.55 ? "#ffffff" : "#0f172a";
+    })
+    .text(d => isDiffMode ? `${d.lift.toFixed(1)}x` : d.value);
+
+  g.append("g")
+    .attr("transform", `translate(0,${innerH})`)
+    .call(d3.axisBottom(x))
+    .selectAll("text")
+    .attr("transform", "rotate(-20)")
+    .style("text-anchor", "end");
+  g.append("g").call(d3.axisLeft(y));
+
+  drawHorizontalLegend(
+    svg, margin.left, height - 18, innerW, colorScale,
+    isDiffMode ? [0, 1.0, 2.5] : [0, maxVal],
+    isDiffMode ? "Lift Ratio (1.0 = City Baseline)" : (appState.metric === "count" ? "Accident Count" : "Severity Score")
+  );
+}
+
+// =========================================================
+// 6. V4：熱點排行與細節比較（右下 4 — 雙向 Hover 高亮連動）
+// =========================================================
+function renderV4() {
+  const filtered = getCrossFilteredData();
+
+  const rows = hotspots.map(h => {
+    const items = filtered.filter(d => d.hotspot_id === h.id);
+    const count = items.length;
+    const deaths = d3.sum(items, d => d.deaths);
+    const injuries = d3.sum(items, d => d.injuries);
+    const severity = deaths * appState.deathWeight + injuries * appState.injuryWeight;
+    const avgSeverity = count > 0 ? (severity / count) : 0;
+    return { id: h.id, name: h.name, district: h.district, count, deaths, injuries, severity, avgSeverity };
+  });
+
+  rows.sort((a, b) => appState.metric === "count" ? b.count - a.count : b.severity - a.severity);
+
+  const maxScore = d3.max(rows, d => appState.metric === "count" ? d.count : d.severity) || 1;
+  const container = d3.select("#v4-content");
+  container.html("");
+
+  const table = container.append("table").attr("class", "rank-table");
+  const thead = table.append("thead").append("tr");
+  ["Rank", "Hotspot / 熱點", "Cases", "D / I", "Avg Sev.", "Priority Score"].forEach(text => {
+    thead.append("th").text(text);
+  });
+
+  const tbody = table.append("tbody");
+  const tr = tbody.selectAll("tr")
+    .data(rows, d => d.id)
+    .enter()
+    .append("tr")
+    .attr("class", d => appState.hotspotId === d.id ? "rank-row selected" : "rank-row")
+    .on("mouseenter", d => setHoveredHotspot(d.id))
+    .on("mouseleave", () => setHoveredHotspot(null))
+    .on("click", d => {
+      appState.hotspotId = (appState.hotspotId === d.id) ? "ALL" : d.id;
+      d3.select("#hotspotSelect").property("value", appState.hotspotId);
+      updateAllViews();
+    });
+
+  tr.append("td").text((d, i) => `#${i + 1}`);
+  tr.append("td").html(d => `<b>${d.name}</b><br><span style="font-size:11px;color:var(--text-muted);">${d.district}</span>`);
+  tr.append("td").text(d => d.count);
+  tr.append("td").html(d => `<span style="color:var(--danger);font-weight:bold;">${d.deaths}</span> / ${d.injuries}`);
+  tr.append("td").text(d => d.avgSeverity.toFixed(2));
+
+  const barTd = tr.append("td").style("width", "150px");
+  barTd.append("div").style("font-size", "11.5px").style("margin-bottom", "3px")
+    .text(d => appState.metric === "count" ? `${d.count} cases` : `${d.severity} pts`);
+  barTd.append("div").attr("class", "bar-bg")
+    .append("div").attr("class", "bar-fill")
+    .style("width", d => `${((appState.metric === "count" ? d.count : d.severity) / maxScore) * 100}%`)
+    .style("background", d => appState.hotspotId === d.id ? "var(--accent)" : "var(--bar-fill)");
+}
+
+// =========================================================
+// 7. 共用輔助函式
+// =========================================================
+function drawHorizontalLegend(svg, xPos, yPos, width, colorScale, domainVals, labelText) {
+  const gradId = "grad-" + Math.random().toString(36).slice(2, 8);
+  const defs = svg.append("defs");
+  const grad = defs.append("linearGradient").attr("id", gradId);
+
+  const stops = d3.range(0, 1.05, 0.1);
+  const minD = domainVals[0];
+  const maxD = domainVals[domainVals.length - 1];
+  grad.selectAll("stop")
+    .data(stops)
+    .enter()
+    .append("stop")
+    .attr("offset", d => `${d * 100}%`)
+    .attr("stop-color", d => colorScale(minD + d * (maxD - minD)));
+
+  const lg = svg.append("g").attr("transform", `translate(${xPos}, ${yPos})`);
+  lg.append("rect").attr("width", width).attr("height", 9).attr("rx", 3).style("fill", `url(#${gradId})`);
+  lg.append("text").attr("x", 0).attr("y", -5).attr("font-size", "11px").text(`${minD}`);
+  lg.append("text").attr("x", width / 2).attr("y", -5).attr("text-anchor", "middle").attr("font-size", "11px").text(labelText);
+  lg.append("text").attr("x", width).attr("y", -5).attr("text-anchor", "end").attr("font-size", "11px").text(`${maxD.toFixed(0)}`);
+}
+
+const tooltip = d3.select("#tooltip");
+function showTooltip(event, html) {
+  tooltip.html(html)
+    .style("left", (event.clientX + 14) + "px")
+    .style("top", (event.clientY + 14) + "px")
+    .style("opacity", 1);
+}
+function hideTooltip() {
+  tooltip.style("opacity", 0);
+}
+
+function renderFilterBar() {
+  const bar = d3.select("#filterBar");
+  bar.html("");
+  bar.append("span").attr("class", "filter-bar-label").text("Active Filters / 目前條件：");
+
+  const chips = [];
+  if (appState.hotspotId !== "ALL") {
+    chips.push({
+      label: `Hotspot: ${appState.hotspotId}`,
+      onRemove: () => {
+        appState.hotspotId = "ALL";
+        d3.select("#hotspotSelect").property("value", "ALL");
+        updateAllViews();
+      }
+    });
+  }
+  if (appState.selectedTimeCell) {
+    chips.push({
+      label: `Time: ${DAYS[appState.selectedTimeCell.day]} ${appState.selectedTimeCell.hour}:00`,
+      onRemove: () => {
+        appState.selectedTimeCell = null;
+        updateAllViews();
+      }
+    });
+  }
+  if (appState.selectedVehiclePair) {
+    chips.push({
+      label: `Pair: ${appState.selectedVehiclePair.v1} × ${appState.selectedVehiclePair.v2}`,
+      onRemove: () => {
+        appState.selectedVehiclePair = null;
+        updateAllViews();
+      }
+    });
+  }
+
+  if (chips.length === 0) {
+    bar.append("span").attr("class", "filter-empty").text("No active filters (Showing all city data)");
+    return;
+  }
+
+  chips.forEach(c => {
+    const chip = bar.append("span").attr("class", "filter-chip");
+    chip.append("span").text(c.label);
+    chip.append("button")
+      .attr("title", "Remove filter")
+      .text("✕")
+      .on("click", c.onRemove);
+  });
+
+  bar.append("button")
+    .attr("class", "clear-all-chip")
+    .text("Clear All / 全部清除")
+    .on("click", () => {
+      appState.hotspotId = "ALL";
+      appState.selectedTimeCell = null;
+      appState.selectedVehiclePair = null;
+      d3.select("#hotspotSelect").property("value", "ALL");
+      updateAllViews();
+    });
+}
+
+function updateAllViews() {
+  updateKPIs();
+  renderV1();
+  renderV2();
+  renderV3();
+  renderV4();
+
+  renderFilterBar();
+}
+
+function bindUIEvents() {
+  d3.select("#themeToggleBtn").on("click", function() {
+    const isDark = document.body.classList.toggle("dark");
+    this.textContent = isDark ? "☀️ Light Mode" : "🌙 Dark Mode";
+    updateAllViews();
+  });
+  d3.select("#resetZoomBtn").on("click", () => {
+    if (v1SvgRef && v1ZoomBehavior) {
+      v1SvgRef.transition().duration(450).call(v1ZoomBehavior.transform, d3.zoomIdentity);
+    }
+  });
+  d3.select("#hotspotSelect").on("change", function() {
+    appState.hotspotId = this.value;
+    updateAllViews();
+  });
+  d3.select("#metricSelect").on("change", function() {
+    appState.metric = this.value;
+    updateAllViews();
+  });
+  d3.select("#deathWeightSlider").on("input", function() {
+    appState.deathWeight = +this.value;
+    d3.select("#deathWeightVal").text(appState.deathWeight);
+    updateAllViews();
+  });
+  d3.select("#resetFilterBtn").on("click", () => {
+    appState.hotspotId = "ALL";
+    appState.selectedTimeCell = null;
+    appState.selectedVehiclePair = null;
+    d3.select("#hotspotSelect").property("value", "ALL");
+    updateAllViews();
+  });
+}
+
+// =========================================================
+// 8. 模擬假資料產生器
+// =========================================================
+function generateMockData(n) {
+  const centers = {
+    H1: { lon: 121.525, lat: 25.060 },
+    H2: { lon: 121.595, lat: 25.055 },
+    H3: { lon: 121.558, lat: 25.032 }
+  };
+  const arr = [];
+  for (let i = 0; i < n; i++) {
+    const r = Math.random();
+    let hotspot_id = null;
+    let lon = 121.495 + Math.random() * 0.125;
+    let lat = 25.015 + Math.random() * 0.075;
+    let day = Math.floor(Math.random() * 7);
+    let hour = Math.floor(Math.random() * 24);
+    let v1 = VEHICLES[Math.floor(Math.random() * VEHICLES.length)];
+    let v2 = VEHICLES[Math.floor(Math.random() * VEHICLES.length)];
+    let deaths = Math.random() < 0.02 ? 1 : 0;
+    let injuries = Math.floor(Math.random() * 3) + 1;
+
+    if (r < 0.14) {
+      hotspot_id = "H1";
+      lon = centers.H1.lon + (Math.random() - 0.5) * 0.018;
+      lat = centers.H1.lat + (Math.random() - 0.5) * 0.015;
+      hour = [22, 23, 0, 1, 2][Math.floor(Math.random() * 5)];
+      v1 = "Scooter";
+      v2 = Math.random() < 0.7 ? "Car" : "Other";
+      deaths = Math.random() < 0.14 ? 1 : 0;
+    } else if (r < 0.28) {
+      hotspot_id = "H2";
+      lon = centers.H2.lon + (Math.random() - 0.5) * 0.02;
+      lat = centers.H2.lat + (Math.random() - 0.5) * 0.016;
+      hour = [8, 9, 10, 14, 17][Math.floor(Math.random() * 5)];
+      v1 = "Bus/Truck";
+      v2 = Math.random() < 0.6 ? "Scooter" : "Pedestrian";
+      deaths = Math.random() < 0.12 ? 1 : 0;
+    } else if (r < 0.52) {
+      hotspot_id = "H3";
+      lon = centers.H3.lon + (Math.random() - 0.5) * 0.022;
+      lat = centers.H3.lat + (Math.random() - 0.5) * 0.018;
+      hour = [8, 9, 17, 18, 19][Math.floor(Math.random() * 5)];
+      v1 = "Car";
+      v2 = Math.random() < 0.65 ? "Scooter" : "Car";
+      deaths = Math.random() < 0.005 ? 1 : 0;
+    }
+
+    arr.push({ id: `M${i}`, lon, lat, day, hour, v1, v2, deaths, injuries, hotspot_id });
+  }
+  return arr;
+}
+
+init();
+</script>
+</body>
+</html>
