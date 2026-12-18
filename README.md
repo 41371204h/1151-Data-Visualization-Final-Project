@@ -17,11 +17,48 @@ Data Visualization Final Project.
 
 ---
 
+## 如何執行
+
+瀏覽器直接雙擊 `index.html`（`file://`）會擋掉 `d3.json` 讀檔，請在專案資料夾開一個本機伺服器（不需要網路）：
+
+```bash
+python -m http.server 8000
+```
+
+再用瀏覽器開 <http://localhost:8000>。
+
+---
+
 ## 專案檔案結構
 
 ```text
 CRASH-Traffic-Hotspots/
-├── index.html          # 主系統網頁（含 V1–V4 四視圖與連動邏輯）
-├── d3.v5.min.js        # D3.js v5 函式庫（離線運作必備）
-├── accidents.json      # 前處理後的正式事故資料（尚未匯入時預設使用假資料）
-└── README.md           # 專案說明文件
+├── index.html                # 主系統網頁（含 V1–V4 四視圖與連動邏輯）
+├── d3.v5.min.js              # D3.js v5 函式庫（離線運作必備）
+├── accidents.json            # 台北市 2025 年 22,647 件 A1/A2 事故（一筆一事故）
+├── hotspots.json             # DBSCAN 熱點清單（eps=50m, minPts=15，共 185 個，依件數排序）
+├── taipei_districts.geojson  # 台北市 12 區邊界（V1 底圖）
+└── README.md                 # 專案說明文件
+```
+
+## 資料格式
+
+資料來源：政府資料開放平臺「114 年度 A1/A2 交通事故資料」，只保留臺北市政府警察局處理的案件，由 Python 離線前處理產生。
+
+`accidents.json` 每筆：
+
+| 欄位 | 說明 |
+|---|---|
+| `id` | 事故編號（整數） |
+| `lon`, `lat` | 經緯度 |
+| `day` | 星期，0 = 週一 … 6 = 週日 |
+| `hour` | 0–23 |
+| `v1`, `v2` | 主要／次要當事者車種（已排除乘客）：機車、小客車、大貨車/公車、行人、腳踏車、其他。小貨車與單車事故（無碰撞對象）歸在「其他」 |
+| `deaths`, `injuries` | 死亡、受傷人數 |
+| `hotspot_id` | 所屬熱點（`"H1"`…），不在熱點內為 `null` |
+| `cls` | `A1` / `A2` |
+| `district` | 行政區 |
+| `cause_group` | 肇因分組（10 類，例：路口未讓車、轉彎迴轉不當） |
+| `road` | 道路型態：交岔路／單路部分／圓環廣場 |
+
+`hotspots.json` 每筆：`id, name, district, lon, lat, radius`（經度單位）、`radius_m`（公尺）、`n`（件數）、`a1, deaths, injuries`、`stability`（在 30 組 DBSCAN 參數中被歸為熱點的平均比例，越接近 1 越穩定）。
