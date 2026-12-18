@@ -52,6 +52,20 @@
     }
     button { cursor: pointer; }
     button:hover { background: #e5e7eb; }
+    .param-group {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      width: 100%;
+      border-top: 1px dashed #d1d5db;
+      padding-top: 10px;
+    }
+    .param-group input[type=range] { width: 110px; }
+    .controls label.plain { font-weight: normal; }
+    #paramInfo { font-size: 14px; color: #4b5563; }
+    #trackInfo { width: 100%; font-size: 14px; font-weight: bold; color: #7c3aed; }
+    #trackInfo:empty { display: none; }
     #filterStatus {
       font-size: 15px;
       font-weight: bold;
@@ -119,8 +133,9 @@
       border-collapse: collapse;
       font-size: 14px;
     }
+    .rank-table th, .rank-table td:not(:nth-child(2)) { white-space: nowrap; }
     .rank-table th, .rank-table td {
-      padding: 10px 8px;
+      padding: 9px 6px;
       border-bottom: 1px solid #e5e7eb;
       text-align: left;
     }
@@ -190,7 +205,7 @@
   <div class="controls">
     <div>
       <label for="hotspotSelect">選定熱點：</label>
-      <!-- 選項由 hotspots.json 動態產生（populateHotspotSelect） -->
+      <!-- 選項依目前 DBSCAN 參數動態產生（populateHotspotSelect） -->
       <select id="hotspotSelect">
         <option value="ALL">全市基準（一般模式）</option>
       </select>
@@ -208,6 +223,16 @@
     </div>
     <button id="resetFilterBtn">清除所有篩選</button>
     <span id="filterStatus"></span>
+    <!-- T4：DBSCAN 參數（值來自 hotspots_params.json 的 eps_list / minpts_list） -->
+    <div class="param-group">
+      <label for="epsSlider">DBSCAN 半徑：<span id="epsVal">50</span> m</label>
+      <input type="range" id="epsSlider" min="0" max="5" step="1" value="2">
+      <label for="minPtsSlider">最少件數：<span id="minPtsVal">15</span></label>
+      <input type="range" id="minPtsSlider" min="0" max="4" step="1" value="1">
+      <span id="paramInfo"></span>
+      <label class="plain"><input type="checkbox" id="stableOnly"> 只看穩定熱點（穩定度 ≥ 60%）</label>
+    </div>
+    <div id="trackInfo"></div>
   </div>
 
   <!-- 2×2 四宮格視圖：左上1 右上2 / 左下3 右下4 -->
@@ -252,9 +277,14 @@ const DAYS = ["週一", "週二", "週三", "週四", "週五", "週六", "週�
 const HOURS = d3.range(0, 24);
 const VEHICLES = ["機車", "小客車", "大貨車/公車", "行人", "腳踏車", "其他"];
 
-// 熱點由 hotspots.json 載入（Python DBSCAN，eps=50m、minPts=15，依件數排序 H1, H2, …）
-// 欄位：id, name, district, lon, lat, radius(經度), radius_m, n, a1, deaths, injuries, stability
-let HOTSPOTS = [];
+// 熱點由 hotspots_params.json 載入（Python DBSCAN，30 組參數，每組依件數排序 H1, H2, …）
+// 欄位：id, name, district, lon, lat, radius(經度), radius_m, n, a1, deaths, injuries, stability, members
+let HOTSPOTS = [];          // 目前參數下的熱點
+let PARAMS = null;          // 全部 30 組參數的熱點
+let rawById = new Map();    // 事故 id → 事故
+const STABLE_MIN = 0.6;     // 「穩定熱點」門檻
+let trackOrigin = null;     // 使用者選定的熱點（換參數時用來追蹤）
+let trackMsg = "";
 let DISTRICTS = null;   // taipei_districts.geojson
 
 // V1 地圖尺寸與投影（載入資料後由 setupProjection 設定）
@@ -268,7 +298,9 @@ const appState = {
   selectedTimeCell: null,    // 一般模式 { day, hour }；差異模式 { coarse: true, weekend, period }；或 null
   selectedVehiclePair: null, // { v1, v2 } 或 null
   deathWeight: 3,
-  injuryWeight: 1
+  injuryWeight: 1,
+  paramKey: null,            // 目前 DBSCAN 參數，例如 "e50_m15"
+  stableOnly: false          // 只看穩定熱點
 };
 
 let rawData = [];
@@ -278,20 +310,23 @@ let rawData = [];
 // =========================================================
 // 注意：瀏覽器直接開 file:// 會擋 d3.json，請用 `python -m http.server` 開啟（見 README）
 async function init() {
-  const [acc, hs, geo] = await Promise.all([
+  const [acc, params, geo] = await Promise.all([
     d3.json("accidents.json"),
-    d3.json("hotspots.json"),
+    d3.json("hotspots_params.json"),
     d3.json("taipei_districts.geojson")
   ]);
   rawData = acc;
-  HOTSPOTS = hs;
+  PARAMS = params;
   DISTRICTS = geo;
+  rawById = new Map(rawData.map(d => [d.id, d]));
 
   const causeCount = new Map();
   rawData.forEach(d => causeCount.set(d.cause_group, (causeCount.get(d.cause_group) || 0) + 1));
   CAUSES = Array.from(causeCount.keys()).sort((a, b) => causeCount.get(b) - causeCount.get(a));
 
   setupProjection();
+  setupParamSliders();
+  applyHotspotSetting(PARAMS.default);
   populateHotspotSelect();
   bindUIEvents();
   updateAllViews();
@@ -305,13 +340,99 @@ function setupProjection() {
     const p = projection([d.lon, d.lat]);
     d.px = p[0]; d.py = p[1];
   });
+}
+
+// =========================================================
+// T4：調整 DBSCAN 參數、追蹤熱點是否穩定
+// ---------------------------------------------------------
+// hotspots_params.json 預先算好 eps × minPts 共 30 組的熱點，滑桿切換時只換資料，不重算。
+// 選定熱點後換參數，會用「原熱點的成員事故」去找重疊最多的新熱點，告訴使用者它延續還是消失。
+// =========================================================
+function paramLabel() {
+  const { eps, m } = currentParamKey();
+  return `eps ${eps}m / minPts ${m}`;
+}
+
+function currentParamKey() {
+  const eps = PARAMS.eps_list[+d3.select("#epsSlider").property("value")];
+  const m = PARAMS.minpts_list[+d3.select("#minPtsSlider").property("value")];
+  return { key: `e${eps}_m${m}`, eps, m };
+}
+
+function setupParamSliders() {
+  const [e0, m0] = PARAMS.default.match(/e(\d+)_m(\d+)/).slice(1).map(Number);
+  d3.select("#epsSlider").attr("max", PARAMS.eps_list.length - 1).property("value", PARAMS.eps_list.indexOf(e0));
+  d3.select("#minPtsSlider").attr("max", PARAMS.minpts_list.length - 1).property("value", PARAMS.minpts_list.indexOf(m0));
+  const { eps, m } = currentParamKey();
+  d3.select("#epsVal").text(eps);
+  d3.select("#minPtsVal").text(m);
+}
+
+// 套用某組參數：換掉 HOTSPOTS，並重設每件事故的 hotspot_id
+function applyHotspotSetting(key) {
+  const list = PARAMS.settings[key];
+  const hsOf = new Map();
+  list.forEach(h => h.members.forEach(id => hsOf.set(id, h.id)));
+  rawData.forEach(d => { d.hotspot_id = hsOf.get(d.id) || null; });
+  HOTSPOTS = list;
+  appState.paramKey = key;
   HOTSPOTS.forEach(h => {
     const p = projection([h.lon, h.lat]);
     const q = projection([h.lon + h.radius, h.lat]);
     h.px = p[0]; h.py = p[1];
     h.pr = Math.max(Math.abs(q[0] - p[0]), 3);   // 半徑太小時至少 3px 才點得到
   });
+  d3.select("#paramInfo").text(
+    `→ ${HOTSPOTS.length} 個熱點，涵蓋 ${(100 * hsOf.size / rawData.length).toFixed(0)}% 事故`);
 }
+
+function onParamChange() {
+  const { key, eps, m } = currentParamKey();
+  d3.select("#epsVal").text(eps);
+  d3.select("#minPtsVal").text(m);
+  if (key === appState.paramKey) return;
+  applyHotspotSetting(key);
+
+  // 追蹤使用者原本選的熱點（以它最初的成員事故為準，不會一路漂移）
+  if (trackOrigin) {
+    const overlap = new Map();
+    trackOrigin.members.forEach(id => {
+      const hid = rawById.get(id).hotspot_id;
+      if (hid) overlap.set(hid, (overlap.get(hid) || 0) + 1);
+    });
+    let best = null, bestK = 0;
+    overlap.forEach((k, hid) => { if (k > bestK) { best = hid; bestK = k; } });
+    if (best) {
+      const nh = HOTSPOTS.find(h => h.id === best);
+      appState.hotspotId = best;
+      trackMsg = `追蹤 ${trackOrigin.name}（${trackOrigin.param}，${trackOrigin.n} 件）→ 目前對應 ${nh.name}（${nh.n} 件），` +
+                 `原成員保留 ${bestK}/${trackOrigin.n} 件（${Math.round(100 * bestK / trackOrigin.n)}%）`;
+    } else {
+      appState.hotspotId = "ALL";
+      trackMsg = `追蹤 ${trackOrigin.name}（${trackOrigin.param}）→ 在 ${paramLabel()} 下消失，原成員都不屬於任何熱點`;
+    }
+  }
+  populateHotspotSelect();
+  d3.select("#hotspotSelect").property("value", appState.hotspotId);
+  updateAllViews();
+}
+
+// 所有「選取熱點」的入口（下拉選單、V1 點圈、V4 點列）都走這裡，才能記錄追蹤起點
+function selectHotspot(id) {
+  appState.hotspotId = id;
+  const h = HOTSPOTS.find(x => x.id === id);
+  trackOrigin = h ? { name: h.name, n: h.n, members: h.members, param: paramLabel() } : null;
+  trackMsg = "";
+  d3.select("#hotspotSelect").property("value", id);
+  updateAllViews();
+}
+
+// 「只看穩定熱點」時隱藏穩定度低的熱點（目前選定的熱點一律保留）
+function visibleHotspots() {
+  if (!appState.stableOnly) return HOTSPOTS;
+  return HOTSPOTS.filter(h => h.stability >= STABLE_MIN || h.id === appState.hotspotId);
+}
+
 
 function populateHotspotSelect() {
   const sel = d3.select("#hotspotSelect");
@@ -611,7 +732,7 @@ function renderV1() {
 
   // --- DBSCAN 熱點圈
   mapG.append("g").selectAll("circle")
-    .data(HOTSPOTS)
+    .data(visibleHotspots())
     .enter().append("circle")
     .attr("class", d => selected === d.id ? "hotspot-circle selected" : "hotspot-circle")
     .attr("cx", d => d.px)
@@ -635,9 +756,7 @@ function renderV1() {
     })
     .on("mouseleave", hideTooltip)
     .on("click", d => {
-      appState.hotspotId = (appState.hotspotId === d.id) ? "ALL" : d.id;
-      d3.select("#hotspotSelect").property("value", appState.hotspotId);
-      updateAllViews();
+      selectHotspot(appState.hotspotId === d.id ? "ALL" : d.id);
     });
 
   // --- 死亡事故（C-b：少但致命）
@@ -653,7 +772,7 @@ function renderV1() {
     .attr("pointer-events", "none");
 
   // --- 熱點標籤：只標件數前 10 名與目前選定的熱點，避免擠在一起
-  const labeled = HOTSPOTS.filter((h, i) => i < 10 || h.id === selected);
+  const labeled = visibleHotspots().filter((h, i) => i < 10 || h.id === selected);
   mapG.append("g").selectAll("text")
     .data(labeled)
     .enter().append("text")
@@ -1106,7 +1225,7 @@ function renderV4() {
     const s = d.hotspot_id && agg.get(d.hotspot_id);
     if (s) { s.count += 1; s.deaths += d.deaths; s.injuries += d.injuries; }
   });
-  const rows = HOTSPOTS.map(h => {
+  const rows = visibleHotspots().map(h => {
     const { count, deaths, injuries } = agg.get(h.id);
     const severity = deaths * appState.deathWeight + injuries * appState.injuryWeight;
     const avgSeverity = count > 0 ? (severity / count) : 0;
@@ -1118,7 +1237,8 @@ function renderV4() {
       deaths,
       injuries,
       severity,
-      avgSeverity
+      avgSeverity,
+      stability: h.stability
     };
   });
 
@@ -1133,7 +1253,7 @@ function renderV4() {
 
   const table = container.append("table").attr("class", "rank-table");
   const thead = table.append("thead").append("tr");
-  ["排名", "熱點區域", "件數", "死/傷", "平均嚴重度", "優先分數比較"].forEach(text => {
+  ["排名", "熱點區域", "件數", "死/傷", "穩定度", "平均嚴重度", "優先分數比較"].forEach(text => {
     thead.append("th").text(text);
   });
 
@@ -1144,15 +1264,16 @@ function renderV4() {
     .append("tr")
     .attr("class", d => appState.hotspotId === d.id ? "rank-row selected" : "rank-row")
     .on("click", d => {
-      appState.hotspotId = (appState.hotspotId === d.id) ? "ALL" : d.id;
-      d3.select("#hotspotSelect").property("value", appState.hotspotId);
-      updateAllViews();
+      selectHotspot(appState.hotspotId === d.id ? "ALL" : d.id);
     });
 
   tr.append("td").text((d, i) => `#${i + 1}`);
   tr.append("td").html(d => `<b>${d.name}</b><br><span style="font-size:12px;color:#6b7280;">${d.district}</span>`);
   tr.append("td").text(d => d.count);
   tr.append("td").html(d => `<span style="color:#b91c1c;font-weight:bold;">${d.deaths}</span> / ${d.injuries}`);
+  tr.append("td")
+    .attr("title", "這個熱點的事故，在 30 組 DBSCAN 參數中平均有幾 % 的組合仍被歸為熱點")
+    .html(d => `<span style="color:${d.stability >= STABLE_MIN ? "#047857" : "#9ca3af"};font-weight:bold;">${Math.round(d.stability * 100)}%</span>`);
   tr.append("td").text(d => d.avgSeverity.toFixed(2));
 
   const barTd = tr.append("td").style("width", "160px");
@@ -1212,11 +1333,16 @@ function updateAllViews() {
   if (tc) parts.push(tc.coarse ? `時段：${DAYTYPES[tc.weekend]} ${PERIODS[tc.period].name}` : `時段：${DAYS[tc.day]} ${tc.hour}:00`);
   if (appState.selectedVehiclePair) parts.push(`車種：${appState.selectedVehiclePair.v1} × ${appState.selectedVehiclePair.v2}`);
   d3.select("#filterStatus").text(parts.length ? "目前篩選 → " + parts.join(" | ") : "");
+  d3.select("#trackInfo").text(trackMsg);
 }
 
 function bindUIEvents() {
   d3.select("#hotspotSelect").on("change", function() {
-    appState.hotspotId = this.value;
+    selectHotspot(this.value);
+  });
+  d3.selectAll("#epsSlider, #minPtsSlider").on("input", onParamChange);
+  d3.select("#stableOnly").on("change", function() {
+    appState.stableOnly = this.checked;
     updateAllViews();
   });
   d3.select("#metricSelect").on("change", function() {
@@ -1232,6 +1358,8 @@ function bindUIEvents() {
     appState.hotspotId = "ALL";
     appState.selectedTimeCell = null;
     appState.selectedVehiclePair = null;
+    trackOrigin = null;
+    trackMsg = "";
     d3.select("#hotspotSelect").property("value", "ALL");
     updateAllViews();
   });

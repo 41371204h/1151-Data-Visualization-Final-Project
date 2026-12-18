@@ -10,7 +10,7 @@ CRASH 前處理：政府開放資料「114年度 A1/A2 交通事故資料」→ 
     {raw}/114年度A1交通事故資料.csv、{raw}/114年度A2交通事故資料_*.csv（約 600MB，不進 git）
     data/geo/towns-10t.json（taiwan-atlas@2021.9.20 的鄉鎮界 TopoJSON）
 輸出：
-    網頁直接讀的（專案根目錄）：accidents.json、hotspots.json、taipei_districts.geojson
+    網頁直接讀的（專案根目錄）：accidents.json、hotspots.json、hotspots_params.json、taipei_districts.geojson
     完整中間檔（preprocess/output/，不進 git）：accidents.csv、hotspots_all_params.json
 """
 import argparse
@@ -258,9 +258,9 @@ WEB_VEHICLE = {"機車": "機車", "小客車": "小客車", "大型車": "大�
                "自行車": "腳踏車", "小貨車": "其他", "其他": "其他", "無對象": "其他"}
 
 
-def export_web(a, settings, setting_key):
-    out = WEB
-    clusters = sorted(settings[setting_key]["clusters"], key=lambda c: -c["n"])
+def web_hotspots(clusters, with_members=False):
+    """DBSCAN 結果 → 網頁用熱點清單（依件數排序編號 H1, H2, …）與「事故 id → 熱點 id」對照。"""
+    clusters = sorted(clusters, key=lambda c: -c["n"])
     hs_of = {}
     hs_list = []
     m_per_deg_lon = 111320 * np.cos(np.radians(25.05))
@@ -268,13 +268,22 @@ def export_web(a, settings, setting_key):
         hid = f"H{i}"
         for m in c["members"]:
             hs_of[m] = hid
-        hs_list.append({
+        h = {
             "id": hid, "name": f"{hid} {c['name']}", "district": c["district"],
             "lon": c["lon"], "lat": c["lat"],
             "radius": round(c["radius_m"] / m_per_deg_lon, 6),  # 組員的 radius 單位是經度
             "radius_m": c["radius_m"], "n": c["n"], "a1": c["a1"],
             "deaths": c["deaths"], "injuries": c["injuries"], "stability": c["stability"],
-        })
+        }
+        if with_members:
+            h["members"] = c["members"]
+        hs_list.append(h)
+    return hs_list, hs_of
+
+
+def export_web(a, settings, setting_key):
+    out = WEB
+    hs_list, hs_of = web_hotspots(settings[setting_key]["clusters"])
     recs = [{
         "id": int(r.id), "lon": r.lon, "lat": r.lat, "day": int(r.weekday), "hour": int(r.hour),
         "v1": WEB_VEHICLE[r.v1], "v2": WEB_VEHICLE[r.v2],
@@ -285,6 +294,12 @@ def export_web(a, settings, setting_key):
     dump = lambda o: json.dumps(o, ensure_ascii=False, separators=(",", ":"))
     (out / "accidents.json").write_text(dump(recs), encoding="utf-8")
     (out / "hotspots.json").write_text(dump(hs_list), encoding="utf-8")
+
+    # T4：30 組參數各自的熱點（含成員），前端滑桿切換用
+    params = {"eps_list": EPS_LIST, "minpts_list": MINPTS_LIST, "default": setting_key,
+              "settings": {k: web_hotspots(v["clusters"], with_members=True)[0]
+                           for k, v in settings.items()}}
+    (out / "hotspots_params.json").write_text(dump(params), encoding="utf-8")
 
 
 # ---------------------------------------------------------------- main
@@ -335,7 +350,8 @@ def main():
     export_web(a, settings, meta["default_setting"])
 
     print("\n輸出：")
-    for f in [WEB / "accidents.json", WEB / "hotspots.json", WEB / "taipei_districts.geojson",
+    for f in [WEB / "accidents.json", WEB / "hotspots.json", WEB / "hotspots_params.json",
+              WEB / "taipei_districts.geojson",
               OUT / "accidents.csv", OUT / "hotspots_all_params.json"]:
         print(f"  {str(f.relative_to(ROOT)):40s} {f.stat().st_size / 1e6:6.2f} MB")
 

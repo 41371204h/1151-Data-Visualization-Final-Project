@@ -36,7 +36,8 @@ CRASH-Traffic-Hotspots/
 ├── index.html                # 主系統網頁（含 V1–V4 四視圖與連動邏輯）
 ├── d3.v5.min.js              # D3.js v5 函式庫（離線運作必備）
 ├── accidents.json            # 台北市 2025 年 22,647 件 A1/A2 事故（一筆一事故）
-├── hotspots.json             # DBSCAN 熱點清單（eps=50m, minPts=15，共 185 個，依件數排序）
+├── hotspots.json             # DBSCAN 熱點清單（預設 eps=50m, minPts=15，共 185 個，依件數排序）
+├── hotspots_params.json      # 30 組 DBSCAN 參數各自的熱點（含成員事故 id），網頁實際載入這個
 ├── taipei_districts.geojson  # 台北市 12 區邊界（V1 底圖）
 ├── README.md                 # 專案說明文件
 ├── data/
@@ -81,3 +82,5 @@ python -X utf8 preprocess/preprocess.py
 | `road` | 道路型態：交岔路／單路部分／圓環廣場 |
 
 `hotspots.json` 每筆：`id, name, district, lon, lat, radius`（經度單位）、`radius_m`（公尺）、`n`（件數）、`a1, deaths, injuries`、`stability`（在 30 組 DBSCAN 參數中被歸為熱點的平均比例，越接近 1 越穩定）。
+
+`hotspots_params.json`：`{ eps_list, minpts_list, default, settings }`，`settings["e50_m15"]` 是該組參數的熱點陣列，欄位同 `hotspots.json` 再加上 `members`（成員事故 id）。網頁的 DBSCAN 滑桿切換的就是這 30 組；選定熱點後換參數，會用原熱點的成員找出重疊最多的新熱點（T4）。
