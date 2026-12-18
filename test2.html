@@ -526,9 +526,7 @@
   <div class="tooltip" id="tooltip"></div>
 
 <script>
-// =========================================================
-// 1. 全域常數與離線台北市簡化 GeoJSON 輪廓（支援真實底圖無須 CDN）
-// =========================================================
+
 const DAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
 const DAYS_ZH = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
 const HOURS = d3.range(0, 24);
@@ -550,7 +548,6 @@ const DEFAULT_HOTSPOT_META = {
   "H3": { name: "H3: Peak-Hour Minor Injuries", district: "Xinyi / Da'an" }
 };
 
-// 輕量級離線台北市主要市區行政區簡化輪廓（若組員另有完整 taipei.geojson 可直接在 init() 替換）
 const TAIPEI_SIMPLIFIED_GEOJSON = {
   type: "FeatureCollection",
   features: [
@@ -582,9 +579,6 @@ let v1SvgRef = null;
 let v1MapGRef = null;
 let prevKPI = { cases: 0, deaths: 0, injuries: 0 };
 
-// =========================================================
-// 2. 資料標準化與載入入口
-// =========================================================
 function normalizeVehicle(v) {
   if (!v) return "Other";
   if (VEHICLE_ZH_TO_EN[v]) return VEHICLE_ZH_TO_EN[v];
@@ -629,8 +623,6 @@ function populateHotspotSelect() {
 }
 
 async function init() {
-  // 【正式匯入時】打開這行並註解掉 generateMockData()：
-  // let loaded = await d3.json("accidents.json");
 
   let loaded = generateMockData(3000);
 
@@ -674,18 +666,12 @@ function getCrossFilteredData() {
   });
 }
 
-// =========================================================
-// E. 雙向 Hover 高亮連動（V1 ↔ V4）
-// =========================================================
 function setHoveredHotspot(id) {
   appState.hoveredHotspotId = id;
   d3.selectAll(".hotspot-circle").classed("hovered", d => id && d.id === id);
   d3.selectAll(".rank-row").classed("hovered", d => id && d.id === id);
 }
 
-// =========================================================
-// C. KPI 摘要卡片更新（含 D3 Transition 數字滾動動畫）
-// =========================================================
 function animateNumber(selector, fromVal, toVal) {
   d3.select(selector)
     .transition()
@@ -715,7 +701,6 @@ function updateKPIs() {
   d3.select("#kpi-cases-sub").text(`${pct}% of ${rawData.length.toLocaleString()} total cases`);
   d3.select("#kpi-deaths-sub").text(`Weight W = ${appState.deathWeight} • ${appState.hotspotId === "ALL" ? "City-wide" : appState.hotspotId}`);
 
-  // 計算當前最高風險熱點
   const hsScores = hotspots.map(h => {
     const items = crossFiltered.filter(d => d.hotspot_id === h.id);
     const val = d3.sum(items, d => getWeight(d));
@@ -733,9 +718,6 @@ function updateKPIs() {
   }
 }
 
-// =========================================================
-// 3. V1：事故空間分布與離線台北市底圖（左上 1）
-// =========================================================
 function renderV1() {
   const filtered = getCrossFilteredData();
   const width = 560, height = 310;
@@ -747,7 +729,6 @@ function renderV1() {
     .style("border", "1px solid var(--border)")
     .style("border-radius", "6px");
 
-  // 僅在第一次初始化容器與 Zoom
   if (!v1MapGRef) {
     v1SvgRef = svg;
     v1MapGRef = svg.append("g").attr("class", "map-root");
@@ -764,11 +745,9 @@ function renderV1() {
     svg.call(v1ZoomBehavior);
   }
 
-  // D3 Geo Mercator 投影（自動貼合離線台北市 GeoJSON）
   const projection = d3.geoMercator().fitExtent([[18, 12], [width - 18, height - 12]], TAIPEI_SIMPLIFIED_GEOJSON);
   const pathGen = d3.geoPath().projection(projection);
 
-  // 繪製離線行政區底圖
   const geoLayer = v1MapGRef.select(".geo-layer");
   const districts = geoLayer.selectAll("path.district").data(TAIPEI_SIMPLIFIED_GEOJSON.features);
   districts.enter()
@@ -780,7 +759,6 @@ function renderV1() {
     .attr("stroke", "var(--map-stroke)")
     .attr("stroke-width", 1.2);
 
-  // 行政區淡色文字標籤
   const distLabels = geoLayer.selectAll("text.dist-label").data(TAIPEI_SIMPLIFIED_GEOJSON.features);
   distLabels.enter()
     .append("text")
@@ -793,7 +771,6 @@ function renderV1() {
     .style("pointer-events", "none")
     .text(d => d.properties.name);
 
-  // 計算熱點統計
   const hsStats = {};
   hotspots.forEach(h => hsStats[h.id] = { count: 0, deaths: 0, injuries: 0, sev: 0 });
   filtered.forEach(d => {
@@ -805,7 +782,6 @@ function renderV1() {
     }
   });
 
-  // 繪製事故點位
   const dotPoints = filtered.slice(0, 1200);
   const dots = v1MapGRef.select(".dots-layer").selectAll("circle.acc-dot").data(dotPoints, d => d.id);
   dots.exit().remove();
@@ -823,7 +799,6 @@ function renderV1() {
       return d.hotspot_id === appState.hotspotId ? 0.9 : 0.08;
     });
 
-  // 計算熱點半徑 (像素)
   function getPxRadius(h) {
     const p1 = projection([h.lon, h.lat]);
     const p2 = projection([h.lon + h.radius, h.lat]);
@@ -833,7 +808,6 @@ function renderV1() {
   const maxSev = d3.max(hotspots, h => hsStats[h.id].sev) || 1;
   const hsColor = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxSev]);
 
-  // 繪製 DBSCAN 熱點圈
   const circles = v1MapGRef.select(".hs-layer").selectAll("circle.hotspot-circle").data(hotspots, d => d.id);
   circles.exit().remove();
   circles.enter()
@@ -874,7 +848,6 @@ function renderV1() {
     .attr("stroke", d => hsColor(hsStats[d.id].sev))
     .attr("stroke-width", 2.2);
 
-  // 熱點文字標籤
   const labels = v1MapGRef.select(".label-layer").selectAll("text.hs-label").data(hotspots, d => d.id);
   labels.exit().remove();
   labels.enter()
@@ -890,9 +863,6 @@ function renderV1() {
     .text(d => d.id);
 }
 
-// =========================================================
-// 4. V2：7×24 時段熱度矩陣 + G. 邊際長條圖（右上 2）
-// =========================================================
 function computeV2Matrix() {
   const baseMap = new Map();
   let baseTotal = 0;
@@ -946,7 +916,6 @@ function renderV2() {
   );
 
   const width = 560, height = 310;
-  // 上方留空間給 24h 邊際長條圖，右側留空間給 7d 邊際長條圖
   const margin = { top: 46, right: 56, bottom: 52, left: 44 };
   const innerW = width - margin.left - margin.right;
   const innerH = height - margin.top - margin.bottom;
@@ -965,7 +934,6 @@ function renderV2() {
     ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
     : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
 
-  // 主熱度矩陣
   g.selectAll("rect.cell")
     .data(cells)
     .enter()
@@ -997,7 +965,6 @@ function renderV2() {
       updateAllViews();
     });
 
-  // F. Lift 差異模式下，高於 1.8x 直接顯示小字標註
   if (isDiffMode) {
     g.selectAll("text.lift-tag")
       .data(cells.filter(d => d.value > 0 && d.lift >= 1.8))
@@ -1013,7 +980,6 @@ function renderV2() {
       .text(d => d.lift.toFixed(1));
   }
 
-  // G. 上方 24 小時邊際長條圖
   const maxHour = d3.max(hourTotals) || 1;
   const hScale = d3.scaleLinear().domain([0, maxHour]).range([0, 28]);
   g.selectAll("rect.marginal-h")
@@ -1030,7 +996,6 @@ function renderV2() {
     .attr("y", d => -4 - hScale(d))
     .attr("height", d => hScale(d));
 
-  // G. 右側 7 天邊際長條圖
   const maxDay = d3.max(dayTotals) || 1;
   const dScale = d3.scaleLinear().domain([0, maxDay]).range([0, 38]);
   g.selectAll("rect.marginal-d")
@@ -1056,9 +1021,6 @@ function renderV2() {
   );
 }
 
-// =========================================================
-// 5. V3：車種碰撞組合矩陣（左下 3 — 對稱合併 + F. 高值標註）
-// =========================================================
 function computeV3Matrix() {
   const baseMap = new Map();
   let baseTotal = 0;
@@ -1157,7 +1119,6 @@ function renderV3() {
       updateAllViews();
     });
 
-  // F. 在格子中直接標註關鍵數值
   g.selectAll("text.v3-val")
     .data(cells.filter(d => d.value > 0))
     .enter()
@@ -1189,9 +1150,6 @@ function renderV3() {
   );
 }
 
-// =========================================================
-// 6. V4：熱點排行與細節比較（右下 4 — 雙向 Hover 高亮連動）
-// =========================================================
 function renderV4() {
   const filtered = getCrossFilteredData();
 
@@ -1246,9 +1204,6 @@ function renderV4() {
     .style("background", d => appState.hotspotId === d.id ? "var(--accent)" : "var(--bar-fill)");
 }
 
-// =========================================================
-// 7. 共用輔助函式
-// =========================================================
 function drawHorizontalLegend(svg, xPos, yPos, width, colorScale, domainVals, labelText) {
   const gradId = "grad-" + Math.random().toString(36).slice(2, 8);
   const defs = svg.append("defs");
@@ -1386,9 +1341,6 @@ function bindUIEvents() {
   });
 }
 
-// =========================================================
-// 8. 模擬假資料產生器
-// =========================================================
 function generateMockData(n) {
   const centers = {
     H1: { lon: 121.525, lat: 25.060 },
