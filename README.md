@@ -38,8 +38,27 @@ CRASH-Traffic-Hotspots/
 ├── accidents.json            # 台北市 2025 年 22,647 件 A1/A2 事故（一筆一事故）
 ├── hotspots.json             # DBSCAN 熱點清單（eps=50m, minPts=15，共 185 個，依件數排序）
 ├── taipei_districts.geojson  # 台北市 12 區邊界（V1 底圖）
-└── README.md                 # 專案說明文件
+├── README.md                 # 專案說明文件
+├── data/
+│   ├── geo/towns-10t.json    # 全台鄉鎮界 TopoJSON（taiwan-atlas@2021.9.20）
+│   └── raw/                  # 原始事故 CSV（約 600MB，不進 git，需自行下載）
+└── preprocess/
+    ├── preprocess.py         # Python 前處理：上面三個資料檔都由它產生
+    ├── requirements.txt
+    ├── DATA_DICTIONARY.md    # 完整欄位說明、前處理注意事項
+    └── output/               # 完整中間檔（不進 git）
 ```
+
+## 重新產生資料
+
+把政府資料開放平臺下載的「114年度A1交通事故資料.csv」與「114年度A2交通事故資料_1～12.csv」放進 `data/raw/`，在專案根目錄執行：
+
+```bash
+pip install -r preprocess/requirements.txt
+python -X utf8 preprocess/preprocess.py
+```
+
+前處理做了什麼：篩出臺北市 → 依「當事者順位」把一位當事者一列合併成一事故一列 → 排除乘客後取主要／次要當事者車種 → 衍生星期、小時、嚴重度、肇因分組 → 30 組參數的 DBSCAN 熱點與穩定度 → 行政區邊界轉 GeoJSON。細節見 [preprocess/DATA_DICTIONARY.md](preprocess/DATA_DICTIONARY.md)。
 
 ## 資料格式
 
