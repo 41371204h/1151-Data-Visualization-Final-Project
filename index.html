@@ -510,9 +510,53 @@ function matchTime(d) {
 }
 
 // V3 矩陣有方向性（列＝主要當事者、欄＝次要當事者），篩選也要一致
+// selectedVehiclePair 兩種形式：{ v1, v2 } 指定一格；{ involve } 點軸標籤＝任一方是該車種
 function matchVehicle(d) {
   const p = appState.selectedVehiclePair;
-  return !p || (d.v1 === p.v1 && d.v2 === p.v2);
+  if (!p) return true;
+  if (p.involve) return d.v1 === p.involve || d.v2 === p.involve;
+  return d.v1 === p.v1 && d.v2 === p.v2;
+}
+
+// V3 格子是否在目前的車種篩選內（用來畫選取框）
+function v3CellSelected(v1, v2) {
+  const p = appState.selectedVehiclePair;
+  if (!p) return false;
+  if (p.involve) return v1 === p.involve || v2 === p.involve;
+  return p.v1 === v1 && p.v2 === v2;
+}
+
+function vehicleFilterLabel() {
+  const p = appState.selectedVehiclePair;
+  if (!p) return "";
+  return p.involve ? `涉及${p.involve}` : `${p.v1} × ${p.v2}`;
+}
+
+// V3 座標軸：點列或欄的標籤＝篩選「涉及該車種」的所有事故（主要或次要當事者皆算）
+function drawV3Axes(g, x, y, innerH) {
+  const inv = appState.selectedVehiclePair && appState.selectedVehiclePair.involve;
+  const style = sel => sel
+    .style("cursor", "pointer")
+    .attr("font-weight", v => v === inv ? "bold" : "normal")
+    .attr("fill", v => v === inv ? "#2563eb" : "#374151")
+    .on("mousemove", v => showTooltip(d3.event,
+      `<b>涉及${v}</b><br>點擊可篩選主要或次要當事者為「${v}」的所有事故` +
+      (v === inv ? "<br>（再點一次取消）" : "")))
+    .on("mouseleave", hideTooltip)
+    .on("click", v => {
+      appState.selectedVehiclePair = v === inv ? null : { involve: v };
+      updateAllViews();
+    });
+  g.append("g")
+    .attr("class", "v3-axis")
+    .attr("transform", `translate(0,${innerH})`)
+    .call(d3.axisBottom(x))
+    .selectAll("text")
+    .attr("transform", "rotate(-20)")
+    .style("text-anchor", "end")
+    .call(style);
+  g.append("g").attr("class", "v3-axis").call(d3.axisLeft(y))
+    .selectAll("text").call(style);
 }
 
 // V1 框選：事故的投影座標落在框內
@@ -1065,7 +1109,7 @@ function renderV3() {
   d3.select("#v3-subtitle").text(
     isDiffMode
       ? `差異模式 (Lift)：${appState.hotspotId} 相對全市基準`
-      : `一般模式：全市碰撞分布（${appState.metric === "count" ? "件數" : "嚴重度"}）`
+      : `一般模式：全市碰撞分布（${appState.metric === "count" ? "件數" : "嚴重度"}）｜點格子＝該組合，點軸標籤＝涉及該車種的所有事故`
   );
 
   const width = 520, height = 330;
@@ -1091,12 +1135,7 @@ function renderV3() {
     .data(cells)
     .enter()
     .append("rect")
-    .attr("class", d => {
-      const sel = appState.selectedVehiclePair &&
-                  appState.selectedVehiclePair.v1 === d.v1 &&
-                  appState.selectedVehiclePair.v2 === d.v2;
-      return sel ? "cell selected" : "cell";
-    })
+    .attr("class", d => v3CellSelected(d.v1, d.v2) ? "cell selected" : "cell")
     .attr("x", d => x(d.v2))
     .attr("y", d => y(d.v1))
     .attr("width", x.bandwidth())
@@ -1111,20 +1150,13 @@ function renderV3() {
     })
     .on("mouseleave", hideTooltip)
     .on("click", d => {
-      const same = appState.selectedVehiclePair &&
-                   appState.selectedVehiclePair.v1 === d.v1 &&
-                   appState.selectedVehiclePair.v2 === d.v2;
+      const p = appState.selectedVehiclePair;
+      const same = p && !p.involve && p.v1 === d.v1 && p.v2 === d.v2;
       appState.selectedVehiclePair = same ? null : { v1: d.v1, v2: d.v2 };
       updateAllViews();
     });
 
-  g.append("g")
-    .attr("transform", `translate(0,${innerH})`)
-    .call(d3.axisBottom(x))
-    .selectAll("text")
-    .attr("transform", "rotate(-20)")
-    .style("text-anchor", "end");
-  g.append("g").call(d3.axisLeft(y));
+  drawV3Axes(g, x, y, innerH);
 
   drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, isDiffMode ? [0, 1.0, 2.5] : [0, maxVal], isDiffMode ? "Lift 差異倍率（1.0 = 全市平均）" : "數值大小");
 }
@@ -1211,12 +1243,12 @@ function renderV3Diff() {
   cells.forEach(c => { const [v1, v2] = c.key.split("|"); c.v1 = v1; c.v2 = v2; });
 
   d3.select("#v3-subtitle").text(
-    `差異模式：${id}（${n} 件）各碰撞組合占比 ÷ 全市占比｜粗框＝統計顯著`);
+    `差異模式：${id}（${n} 件）各碰撞組合占比 ÷ 全市占比｜粗框＝統計顯著｜點軸標籤＝涉及該車種`);
 
   const x = d3.scaleBand().domain(VEHICLES).range([0, innerW]).padding(0.06);
   const y = d3.scaleBand().domain(VEHICLES).range([0, innerH]).padding(0.06);
-  const sp = appState.selectedVehiclePair;
-  const isSel = c => sp && sp.v1 === c.v1 && sp.v2 === c.v2;
+  const isSel = c => v3CellSelected(c.v1, c.v2);
+  const isExact = c => { const p = appState.selectedVehiclePair; return p && !p.involve && p.v1 === c.v1 && p.v2 === c.v2; };
 
   const cellG = g.selectAll("g.dcell").data(cells).enter().append("g")
     .attr("transform", c => `translate(${x(c.v2)},${y(c.v1)})`)
@@ -1225,7 +1257,7 @@ function renderV3Diff() {
       diffTooltip(`${c.v1} × ${c.v2}`, c, n, N) + "<br><span style='color:#93c5fd;'>點擊可篩選此碰撞組合</span>"))
     .on("mouseleave", hideTooltip)
     .on("click", c => {
-      appState.selectedVehiclePair = isSel(c) ? null : { v1: c.v1, v2: c.v2 };
+      appState.selectedVehiclePair = isExact(c) ? null : { v1: c.v1, v2: c.v2 };
       updateAllViews();
     });
   cellG.append("rect")
@@ -1247,13 +1279,7 @@ function renderV3Diff() {
     .attr("pointer-events", "none")
     .text(c => `${c.k} 件`);
 
-  g.append("g")
-    .attr("transform", `translate(0,${innerH})`)
-    .call(d3.axisBottom(x))
-    .selectAll("text")
-    .attr("transform", "rotate(-20)")
-    .style("text-anchor", "end");
-  g.append("g").call(d3.axisLeft(y));
+  drawV3Axes(g, x, y, innerH);
 
   drawLiftLegend(svg, margin.left, height - 14, innerW);
 }
@@ -1550,7 +1576,7 @@ function updateAllViews() {
     : `時段：${DAYS[tc.d0]}${tc.d1 > tc.d0 ? "–" + DAYS[tc.d1] : ""} ${tc.h0}:00–${tc.h1 + 1}:00`);
   if (appState.region) parts.push("區域：V1 框選");
   if (appState.selectedCause) parts.push(`肇因：${appState.selectedCause}`);
-  if (appState.selectedVehiclePair) parts.push(`車種：${appState.selectedVehiclePair.v1} × ${appState.selectedVehiclePair.v2}`);
+  if (appState.selectedVehiclePair) parts.push(`車種：${vehicleFilterLabel()}`);
   d3.select("#filterStatus").text(parts.length ? "目前篩選 → " + parts.join(" | ") : "");
   d3.select("#trackInfo").text(trackMsg);
   d3.select("#regionInfo").text(appState.region ? `框內 ${rawData.filter(matchRegion).length} 件事故` : "");
