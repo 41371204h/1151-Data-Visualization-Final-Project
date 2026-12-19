@@ -177,6 +177,20 @@
   }
   #trackInfo:empty { display: none; }
 
+  #subsetInfo {
+    width: 100%;
+    font-size: 12.5px;
+    font-weight: 600;
+    color: #9a3412;
+    background: #fff7ed;
+    padding: 5px 10px;
+    border-radius: 6px;
+    border: 1px solid #fed7aa;
+  }
+  #subsetInfo:empty { display: none; }
+  #subsetInfo.warn { color: #6b7280; background: #f9fafb; border-color: #e5e7eb; font-weight: 500; }
+  [hidden] { display: none !important; }
+
   /* 4. 儀表板網格：留出舒適高度，不壓扁圖表 */
   .dashboard {
     display: grid;
@@ -445,7 +459,10 @@
       <input type="range" id="minPtsSlider" min="0" max="4" step="1" value="1">
       <span id="paramInfo"></span>
       <label class="plain"><input type="checkbox" id="stableOnly"> <span id="lblStableOnly">只看穩定熱點（穩定度 ≥ 60%）</span></label>
+      <button id="subsetBtn">用目前篩選重新找熱點</button>
+      <button id="subsetExitBtn" hidden>回到全部事故熱點</button>
     </div>
+    <div id="subsetInfo"></div>
     <div id="trackInfo"></div>
   </div>
 
@@ -571,7 +588,19 @@ const I18N = {
     filterPrefix: "目前篩選 → ",
     regionTag: "區域：V1 框選",
     regionInfo: n => `框內 ${n} 件事故`,
-    paramInfo: (cnt, pct) => `→ ${cnt} 個熱點，涵蓋 ${pct}% 事故`
+    paramInfo: (cnt, pct) => `→ ${cnt} 個熱點，涵蓋 ${pct}% 事故`,
+    subsetParamInfo: (cnt, pct, miss) => `→ ${cnt} 個子集熱點，涵蓋子集 ${pct}% 事故；其中 ${miss} 個與件數熱點重疊 < 50%`,
+    subsetBtn: "用目前篩選重新找熱點",
+    subsetBtnAgain: "依目前篩選重新分群",
+    subsetExitBtn: "回到全部事故熱點",
+    overlapHeader: "與件數熱點重疊",
+    overlapTip: "這個子集熱點的事故，有幾 % 落在全部事故的件數熱點內（eps 50 m／minPts 15）。越低代表件數熱點越容易漏掉這裡",
+    countHsLegend: "件數熱點（全部事故）",
+    subsetNeedFilter: "請先用 V2 時段、V3 車種或 V4 肇因篩選出想分析的事故類型（例如在 V3 點「行人」），再按「用目前篩選重新找熱點」。",
+    subsetTooSmall: n => `目前篩選只有 ${n} 件事故，太少，無法找熱點（至少要 30 件）。`,
+    subsetTooBig: n => `目前篩選有 ${n} 件事故（上限 5,000 件）。子集太大時，直接用全部事故的熱點即可；請再縮小篩選。`,
+    subsetActive: (desc, n) => `子集熱點模式：只對「${desc}」的 ${n} 件事故跑 DBSCAN（子集件數少，minPts 改為 3–8）。灰色虛線圈＝全部事故的件數熱點，用來比較兩者是否重疊。`,
+    subsetChanged: "（篩選已改變，可按「依目前篩選重新分群」更新）"
   },
   en: {
     hotspotSelect: "Hotspot:",
@@ -608,7 +637,19 @@ const I18N = {
     filterPrefix: "Active Filters → ",
     regionTag: "Region: V1 Brush",
     regionInfo: n => `${n} crashes in region`,
-    paramInfo: (cnt, pct) => `→ ${cnt} hotspots, covering ${pct}% of crashes`
+    paramInfo: (cnt, pct) => `→ ${cnt} hotspots, covering ${pct}% of crashes`,
+    subsetParamInfo: (cnt, pct, miss) => `→ ${cnt} subset hotspots, covering ${pct}% of the subset; ${miss} overlap < 50% with count hotspots`,
+    subsetBtn: "Find Hotspots in Current Filter",
+    subsetBtnAgain: "Re-cluster Current Filter",
+    subsetExitBtn: "Back to All-Crash Hotspots",
+    overlapHeader: "Overlap",
+    overlapTip: "Share of this subset hotspot's crashes that fall inside the all-crash count hotspots (eps 50 m / minPts 15). Low = missed by count hotspots",
+    countHsLegend: "Count hotspots (all crashes)",
+    subsetNeedFilter: "First filter a crash type with V2 time, V3 vehicle or V4 cause (e.g., click \"Pedestrian\" in V3), then click \"Find Hotspots in Current Filter\".",
+    subsetTooSmall: n => `Only ${n} crashes match the current filters; at least 30 are needed to find hotspots.`,
+    subsetTooBig: n => `${n} crashes match the current filters (limit 5,000). For large subsets, use the all-crash hotspots; please narrow the filters.`,
+    subsetActive: (desc, n) => `Subset hotspot mode: DBSCAN on the ${n} crashes of "${desc}" only (minPts 3–8 for small subsets). Gray dashed circles = all-crash count hotspots, for comparing overlap.`,
+    subsetChanged: " (filters changed — click \"Re-cluster Current Filter\" to update)"
   }
 };
 const ROAD_NAME_EN = {
@@ -751,7 +792,8 @@ const ROAD_NAME_EN = {
   "陽光街": "Yangguang St.",
   "雨聲街": "Yusheng St.",
   "青島東路": "Qingdao E. Rd.",
-  "龍江路": "Longjiang Rd."
+  "龍江路": "Longjiang Rd.",
+  "近": "near"
 };
 function t(key) { return (I18N[appState.lang] && I18N[appState.lang][key]) || key; }
 function tl(raw) { return appState.lang === "en" ? (DATA_LABEL_EN[raw] || raw) : raw; }
@@ -819,6 +861,7 @@ async function init() {
   CAUSES = Array.from(causeCount.keys()).sort((a, b) => causeCount.get(b) - causeCount.get(a));
 
   setupProjection();
+  buildHotspotLookups();
   setupParamSliders();
   setupWeightControls();
   applyHotspotSetting(PARAMS.default);
@@ -876,9 +919,17 @@ function paramLabel() {
   return `eps ${eps}m / minPts ${m}`;
 }
 
+// 一般模式用預先算好的 30 組參數；子集模式用前端即時算的 30 組（minPts 較小）
+function activeLists() {
+  return subset
+    ? { eps: PARAMS.eps_list, m: SUBSET_MINPTS, settings: subset.settings, total: subset.n }
+    : { eps: PARAMS.eps_list, m: PARAMS.minpts_list, settings: PARAMS.settings, total: rawData.length };
+}
+
 function currentParamKey() {
-  const eps = PARAMS.eps_list[+d3.select("#epsSlider").property("value")];
-  const m = PARAMS.minpts_list[+d3.select("#minPtsSlider").property("value")];
+  const L = activeLists();
+  const eps = L.eps[+d3.select("#epsSlider").property("value")];
+  const m = L.m[+d3.select("#minPtsSlider").property("value")];
   return { key: `e${eps}_m${m}`, eps, m };
 }
 
@@ -893,12 +944,14 @@ function setupParamSliders() {
 
 let lastCoveredCount = 0;
 function updateParamInfo() {
-  d3.select("#paramInfo").text(
-    I18N[appState.lang].paramInfo(HOTSPOTS.length, (100 * lastCoveredCount / rawData.length).toFixed(0)));
+  const pctCov = (100 * lastCoveredCount / activeLists().total).toFixed(0);
+  d3.select("#paramInfo").text(subset
+    ? I18N[appState.lang].subsetParamInfo(HOTSPOTS.length, pctCov, HOTSPOTS.filter(h => h.overlap < 0.5).length)
+    : I18N[appState.lang].paramInfo(HOTSPOTS.length, pctCov));
 }
 
 function applyHotspotSetting(key) {
-  const list = PARAMS.settings[key];
+  const list = activeLists().settings[key];
   const hsOf = new Map();
   list.forEach(h => h.members.forEach(id => hsOf.set(id, h.id)));
   rawData.forEach(d => { d.hotspot_id = hsOf.get(d.id) || null; });
@@ -994,6 +1047,208 @@ function populateHotspotSelect() {
   });
 }
 
+// =========================================================
+// C-b：子集熱點（只對目前篩選的事故類型跑 DBSCAN）
+// 件數熱點由大量機車擦撞主導，會漏掉行人等件數少但致命的事故類型。
+// 這裡讓使用者先篩出某類事故，再只對這類事故分群，並和件數熱點比較重疊程度。
+// =========================================================
+const SUBSET_MINPTS = [3, 4, 5, 6, 8];
+const SUBSET_MIN = 30, SUBSET_MAX = 5000;
+const M_PER_DEG_LAT = 110574, M_PER_DEG_LON = 111320 * Math.cos(25.05 * Math.PI / 180);
+let subset = null;        // { snap, n, settings }
+let subsetMsg = null;     // { type: "needFilter" | "tooSmall" | "tooBig", n }
+let COUNT_HS_IDS = new Set();   // 預設參數下落在件數熱點內的事故 id
+let NAME_OF = new Map();        // 事故 id → 路名（取自預先算好的熱點，半徑最小者優先）
+let NAMED = [];                 // 有路名的事故，給「最近路名」用
+
+function buildHotspotLookups() {
+  PARAMS.settings[PARAMS.default].forEach(h => h.members.forEach(id => COUNT_HS_IDS.add(id)));
+  const best = new Map();
+  Object.values(PARAMS.settings).forEach(list => list.forEach(h => {
+    const name = h.name.replace(/^H\d+ /, "");
+    h.members.forEach(id => {
+      const b = best.get(id);
+      if (!b || h.radius_m < b.r) best.set(id, { name, r: h.radius_m });
+    });
+  }));
+  best.forEach((v, id) => NAME_OF.set(id, v.name));
+  NAMED = rawData.filter(d => NAME_OF.has(d.id));
+}
+
+// 與 sklearn DBSCAN 相同規則（鄰居含自己、核心點 = 鄰居數 ≥ minPts），用網格索引加速。
+// 同一個 eps 的鄰居清單共用給多個 minPts。在全部事故上可重現預先算好的 185 個熱點。
+function dbscanMulti(pts, eps, mList) {
+  const n = pts.length;
+  const X = pts.map(d => d.lon * M_PER_DEG_LON), Y = pts.map(d => d.lat * M_PER_DEG_LAT);
+  const grid = new Map(), cellKey = (i, j) => i * 100000 + j;
+  for (let i = 0; i < n; i++) {
+    const k = cellKey(Math.floor(X[i] / eps), Math.floor(Y[i] / eps));
+    if (!grid.has(k)) grid.set(k, []);
+    grid.get(k).push(i);
+  }
+  const e2 = eps * eps, nb = new Array(n);
+  for (let i = 0; i < n; i++) {
+    const gi = Math.floor(X[i] / eps), gj = Math.floor(Y[i] / eps), out = [];
+    for (let a = -1; a <= 1; a++) for (let b = -1; b <= 1; b++) {
+      const c = grid.get(cellKey(gi + a, gj + b));
+      if (c) c.forEach(j => { const dx = X[i] - X[j], dy = Y[i] - Y[j]; if (dx * dx + dy * dy <= e2) out.push(j); });
+    }
+    nb[i] = out;
+  }
+  const result = new Map();
+  mList.forEach(m => {
+    const lab = new Int32Array(n).fill(-1);
+    let c = 0;
+    for (let i = 0; i < n; i++) {
+      if (lab[i] !== -1 || nb[i].length < m) continue;
+      lab[i] = c;
+      const stack = [i];
+      while (stack.length) {
+        const p = stack.pop();
+        if (nb[p].length < m) continue;
+        nb[p].forEach(q => { if (lab[q] === -1) { lab[q] = c; stack.push(q); } });
+      }
+      c++;
+    }
+    result.set(m, lab);
+  });
+  return result;
+}
+
+function subsetHotspotName(members, lon, lat) {
+  const votes = new Map();
+  members.forEach(d => { const nm = NAME_OF.get(d.id); if (nm) votes.set(nm, (votes.get(nm) || 0) + 1); });
+  if (votes.size) return Array.from(votes).sort((a, b) => b[1] - a[1] || (a[0] < b[0] ? -1 : 1))[0][0];
+  let bestD = Infinity, bestName = null;
+  NAMED.forEach(d => {
+    const dist = Math.hypot((d.lon - lon) * M_PER_DEG_LON, (d.lat - lat) * M_PER_DEG_LAT);
+    if (dist < bestD) { bestD = dist; bestName = NAME_OF.get(d.id); }
+  });
+  return bestD <= 200 ? `近 ${bestName}` : "";
+}
+
+function buildSubsetSettings(pts) {
+  const labels = {};
+  PARAMS.eps_list.forEach(eps => {
+    const res = dbscanMulti(pts, eps, SUBSET_MINPTS);
+    SUBSET_MINPTS.forEach(m => { labels[`e${eps}_m${m}`] = res.get(m); });
+  });
+  const keys = Object.keys(labels);
+  // 穩定度：每件事故在 30 組子集參數中被歸入熱點的比例（與一般模式定義相同）
+  const stab = pts.map((_, i) => keys.filter(k => labels[k][i] >= 0).length / keys.length);
+
+  const settings = {};
+  keys.forEach(key => {
+    const lab = labels[key];
+    const groups = new Map();
+    lab.forEach((c, i) => { if (c >= 0) { if (!groups.has(c)) groups.set(c, []); groups.get(c).push(i); } });
+    const list = Array.from(groups.values()).map(idx => {
+      const mem = idx.map(i => pts[i]);
+      const lon = d3.mean(mem, d => d.lon), lat = d3.mean(mem, d => d.lat);
+      const radius_m = d3.max(mem, d => Math.hypot((d.lon - lon) * M_PER_DEG_LON, (d.lat - lat) * M_PER_DEG_LAT));
+      const byDistrict = new Map();
+      mem.forEach(d => byDistrict.set(d.district, (byDistrict.get(d.district) || 0) + 1));
+      return {
+        road: subsetHotspotName(mem, lon, lat),
+        district: Array.from(byDistrict).sort((a, b) => b[1] - a[1])[0][0],
+        lon, lat, radius_m, radius: radius_m / M_PER_DEG_LON,
+        n: mem.length,
+        a1: mem.filter(d => d.cls === "A1").length,
+        deaths: d3.sum(mem, d => d.deaths),
+        injuries: d3.sum(mem, d => d.injuries),
+        stability: d3.mean(idx, i => stab[i]),
+        overlap: mem.filter(d => COUNT_HS_IDS.has(d.id)).length / mem.length,
+        members: mem.map(d => d.id)
+      };
+    });
+    list.sort((a, b) => b.n - a.n || a.lon - b.lon);
+    list.forEach((h, i) => {
+      h.id = `S${i + 1}`;
+      h.name = h.road ? `${h.id} ${h.road}` : h.id;
+    });
+    settings[key] = list;
+  });
+  return settings;
+}
+
+function snapshotFilters() {
+  return {
+    selectedTimeCell: appState.selectedTimeCell,
+    selectedVehiclePair: appState.selectedVehiclePair,
+    selectedCause: appState.selectedCause
+  };
+}
+
+function clearHotspotSelection() {
+  appState.hotspotId = "ALL";
+  trackOrigin = null;
+  trackState = null;
+  trackMsg = "";
+}
+
+function switchHotspotSource() {
+  clearHotspotSelection();
+  const { eps, m, key } = currentParamKey();
+  d3.select("#epsVal").text(eps);
+  d3.select("#minPtsVal").text(m);
+  applyHotspotSetting(key);
+  populateHotspotSelect();
+  d3.select("#hotspotSelect").property("value", "ALL");
+}
+
+function enterSubset() {
+  const snap = snapshotFilters();
+  if (!snap.selectedTimeCell && !snap.selectedVehiclePair && !snap.selectedCause) {
+    subsetMsg = { type: "needFilter" };
+  } else {
+    const pts = rawData.filter(d => matchTime(d) && matchVehicle(d) && matchCause(d));
+    if (pts.length < SUBSET_MIN) subsetMsg = { type: "tooSmall", n: pts.length };
+    else if (pts.length > SUBSET_MAX) subsetMsg = { type: "tooBig", n: pts.length };
+    else {
+      subsetMsg = null;
+      subset = { snap, n: pts.length, settings: buildSubsetSettings(pts) };
+      switchHotspotSource();
+    }
+  }
+  updateAllViews();
+}
+
+function exitSubset() {
+  subsetMsg = null;
+  if (!subset) return;
+  subset = null;
+  switchHotspotSource();
+}
+
+function filtersChangedSinceSubset() {
+  if (!subset) return false;
+  const a = subset.snap, b = snapshotFilters();
+  return JSON.stringify(a) !== JSON.stringify(b);
+}
+
+function renderSubsetInfo() {
+  const L = I18N[appState.lang];
+  const box = d3.select("#subsetInfo").classed("warn", false);
+  d3.select("#subsetBtn").text(subset ? L.subsetBtnAgain : L.subsetBtn).classed("active", !!subset);
+  d3.select("#subsetExitBtn").text(L.subsetExitBtn).property("hidden", !subset);
+  if (subset) {
+    const desc = describeFilters(subset.snap).join(" | ");
+    box.text(L.subsetActive(desc, subset.n) + (filtersChangedSinceSubset() ? L.subsetChanged : ""));
+  } else if (subsetMsg) {
+    box.classed("warn", true).text(subsetMsg.type === "needFilter" ? L.subsetNeedFilter
+      : subsetMsg.type === "tooSmall" ? L.subsetTooSmall(subsetMsg.n) : L.subsetTooBig(subsetMsg.n));
+  } else {
+    box.text("");
+  }
+}
+
+function projectHotspot(h) {
+  if (h.px !== undefined) return h;
+  const p = projection([h.lon, h.lat]), q = projection([h.lon + h.radius, h.lat]);
+  h.px = p[0]; h.py = p[1]; h.pr = Math.max(Math.abs(q[0] - p[0]), 3);
+  return h;
+}
+
 function getWeight(d) {
   if (appState.metric === "count") return 1;
   return d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
@@ -1034,8 +1289,7 @@ function v3CellSelected(v1, v2) {
   return p.v1 === v1 && p.v2 === v2;
 }
 
-function vehicleFilterLabel() {
-  const p = appState.selectedVehiclePair;
+function vehicleFilterLabel(p = appState.selectedVehiclePair) {
   if (!p) return "";
   if (p.involve) return isEn() ? `Involving ${tl(p.involve)}` : `涉及${p.involve}`;
   return `${tl(p.v1)} × ${tl(p.v2)}`;
@@ -1324,6 +1578,18 @@ function renderV1() {
       .attr("pointer-events", "none");
   }
 
+  // 子集模式：畫出全部事故的件數熱點當參考，看子集熱點是否落在它們之外（C-b）
+  if (subset) {
+    mapG.append("g").selectAll("circle")
+      .data(PARAMS.settings[PARAMS.default].map(projectHotspot))
+      .enter().append("circle")
+      .attr("cx", d => d.px).attr("cy", d => d.py).attr("r", d => d.pr)
+      .attr("fill", "none")
+      .attr("stroke", "#6b7280").attr("stroke-width", 1).attr("stroke-dasharray", "3,2")
+      .attr("vector-effect", "non-scaling-stroke")
+      .attr("pointer-events", "none");
+  }
+
   mapG.append("g").selectAll("circle")
     .data(visibleHotspots())
     .enter().append("circle")
@@ -1344,6 +1610,7 @@ function renderV1() {
         Deaths: ${s.deaths} / Injuries: ${s.injuries}<br>
         Weighted severity: <b>${s.sev}</b><br>
         Stability: ${(d.stability * 100).toFixed(0)}%<br>
+        ${subset ? `Overlap with count hotspots: ${(d.overlap * 100).toFixed(0)}%<br>` : ""}
         <span style="color:#93c5fd;">Click to toggle V2/V3 Lift mode</span>
       ` : `
         <b>${d.name}</b>（${d.district}）<br>
@@ -1351,6 +1618,7 @@ function renderV1() {
         死亡：${s.deaths} / 受傷：${s.injuries}<br>
         嚴重度加權分：<b>${s.sev}</b><br>
         參數穩定度：${(d.stability * 100).toFixed(0)}%<br>
+        ${subset ? `與件數熱點重疊：${(d.overlap * 100).toFixed(0)}%<br>` : ""}
         <span style="color:#93c5fd;">點擊切換 V2/V3 差異模式</span>
       `);
     })
@@ -1428,6 +1696,11 @@ function renderV1() {
   const lg = svg.append("g").attr("transform", "translate(18, 18)");
   lg.append("circle").attr("r", 3.5).attr("fill", "#dc2626").attr("stroke", "#fff");
   lg.append("text").attr("x", 9).attr("y", 4).attr("font-size", "11px").text(t("fatalCrash"));
+  if (subset) {
+    lg.append("circle").attr("cy", 16).attr("r", 5).attr("fill", "none")
+      .attr("stroke", "#6b7280").attr("stroke-dasharray", "3,2");
+    lg.append("text").attr("x", 9).attr("y", 20).attr("font-size", "11px").text(t("countHsLegend"));
+  }
 }
 
 // =========================================================
@@ -1916,7 +2189,7 @@ function renderV4() {
       const s = agg.get(h.id);
       const severity = s.deaths * appState.deathWeight + s.injuries * appState.injuryWeight;
       return {
-        id: h.id, name: h.name, district: h.district,
+        id: h.id, name: h.name, district: h.district, overlap: h.overlap,
         count: s.count, deaths: s.deaths, injuries: s.injuries,
         raw: {
           count: s.count,
@@ -1948,7 +2221,9 @@ function renderV4() {
 
   const table = container.append("table").attr("class", "rank-table");
   const thead = table.append("thead").append("tr");
-  I18N[appState.lang].tableHeaders.forEach(text => {
+  const headers = I18N[appState.lang].tableHeaders.slice();
+  if (subset) headers.splice(5, 0, t("overlapHeader"));
+  headers.forEach(text => {
     thead.append("th").text(text);
   });
 
@@ -1986,6 +2261,11 @@ function renderV4() {
   tr.append("td")
     .attr("title", isEn() ? "Avg share across 30 DBSCAN parameter sets where these crashes stay in a hotspot" : "這個熱點的事故，在 30 組 DBSCAN 參數中平均有幾 % 的組合仍被歸為熱點")
     .html(d => `<span style="color:${d.raw.stab >= STABLE_MIN ? "#047857" : "#9ca3af"};font-weight:bold;">${Math.round(d.raw.stab * 100)}%</span>`);
+  if (subset) {
+    tr.append("td")
+      .attr("title", t("overlapTip"))
+      .html(d => `<span style="color:${d.overlap < 0.5 ? "#c2410c" : "#6b7280"};font-weight:bold;">${Math.round(d.overlap * 100)}%</span>`);
+  }
 
   const barTd = tr.append("td").style("width", "170px")
     .on("mousemove", d => showTooltip(d3.event, scoreTip(d)))
@@ -2043,6 +2323,22 @@ function hideTooltip() {
   tooltip.style("opacity", 0);
 }
 
+// 時段、區域、肇因、車種篩選的文字描述（狀態列與子集熱點說明共用）
+function describeFilters(s) {
+  const parts = [];
+  const tc = s.selectedTimeCell;
+  if (tc) {
+    parts.push(tc.coarse
+      ? (isEn() ? `Time: ${tl(DAYTYPES[tc.weekend])} ${tl(PERIODS[tc.period].name)}` : `時段：${DAYTYPES[tc.weekend]} ${PERIODS[tc.period].name}`)
+      : (isEn() ? `Time: ${tl(DAYS[tc.d0])}${tc.d1 > tc.d0 ? "–" + tl(DAYS[tc.d1]) : ""} ${tc.h0}:00–${tc.h1 + 1}:00`
+        : `時段：${DAYS[tc.d0]}${tc.d1 > tc.d0 ? "–" + DAYS[tc.d1] : ""} ${tc.h0}:00–${tc.h1 + 1}:00`));
+  }
+  if (s.region) parts.push(t("regionTag"));
+  if (s.selectedCause) parts.push((isEn() ? "Cause: " : "肇因：") + tl(s.selectedCause));
+  if (s.selectedVehiclePair) parts.push((isEn() ? "Vehicle: " : "車種：") + vehicleFilterLabel(s.selectedVehiclePair));
+  return parts;
+}
+
 function updateAllViews() {
   renderV1();
   renderV2();
@@ -2051,17 +2347,9 @@ function updateAllViews() {
 
   const parts = [];
   if (appState.hotspotId !== "ALL") parts.push((isEn() ? "Hotspot: " : "熱點：") + appState.hotspotId);
-  const tc = appState.selectedTimeCell;
-  if (tc) {
-    parts.push(tc.coarse
-      ? (isEn() ? `Time: ${tl(DAYTYPES[tc.weekend])} ${tl(PERIODS[tc.period].name)}` : `時段：${DAYTYPES[tc.weekend]} ${PERIODS[tc.period].name}`)
-      : (isEn() ? `Time: ${tl(DAYS[tc.d0])}${tc.d1 > tc.d0 ? "–" + tl(DAYS[tc.d1]) : ""} ${tc.h0}:00–${tc.h1 + 1}:00`
-        : `時段：${DAYS[tc.d0]}${tc.d1 > tc.d0 ? "–" + DAYS[tc.d1] : ""} ${tc.h0}:00–${tc.h1 + 1}:00`));
-  }
-  if (appState.region) parts.push(t("regionTag"));
-  if (appState.selectedCause) parts.push((isEn() ? "Cause: " : "肇因：") + tl(appState.selectedCause));
-  if (appState.selectedVehiclePair) parts.push((isEn() ? "Vehicle: " : "車種：") + vehicleFilterLabel());
+  parts.push(...describeFilters(appState));
   d3.select("#filterStatus").text(parts.length ? t("filterPrefix") + parts.join(" | ") : "");
+  renderSubsetInfo();
   d3.select("#trackInfo").text(trackMsg);
   d3.select("#regionInfo").text(appState.region ? I18N[appState.lang].regionInfo(rawData.filter(matchRegion).length) : "");
 }
@@ -2095,7 +2383,10 @@ function bindUIEvents() {
     appState.region = null;
     updateAllViews();
   });
+  d3.select("#subsetBtn").on("click", enterSubset);
+  d3.select("#subsetExitBtn").on("click", () => { exitSubset(); updateAllViews(); });
   d3.select("#resetFilterBtn").on("click", () => {
+    exitSubset();
     appState.hotspotId = "ALL";
     appState.selectedTimeCell = null;
     appState.selectedVehiclePair = null;
