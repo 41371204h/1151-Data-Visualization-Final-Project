@@ -31,7 +31,7 @@ WEB = ROOT                                      # index.html 讀的檔案
 
 POLICE = "臺北市政府警察局"          # 只保留台北市
 CITY_GEO = "台北市"                  # taiwan-atlas 用的寫法
-DEATH_W, INJ_W = 10, 1               # 預設嚴重度權重（前端可再調）
+DEATH_W, INJ_W = 3, 1                # 預設嚴重度權重（前端可再調）
 
 # DBSCAN 參數網格：前端滑桿只能選這些值（T4 穩定度也是用這組算）
 EPS_LIST = [30, 40, 50, 60, 70, 80]  # 公尺
