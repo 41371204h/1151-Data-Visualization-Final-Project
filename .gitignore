@@ -1,0 +1,7 @@
+# 原始事故資料（約 600MB，從政府資料開放平臺下載）
+data/raw/
+
+# 前處理完整中間檔（可由 preprocess/preprocess.py 重新產生）
+preprocess/output/
+
+__pycache__/

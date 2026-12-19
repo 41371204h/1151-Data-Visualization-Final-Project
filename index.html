@@ -1,4 +1,3 @@
-<<<<<<< Updated upstream
 <!DOCTYPE html>
 <html lang="zh-Hant">
 <head>
@@ -53,6 +52,20 @@
     }
     button { cursor: pointer; }
     button:hover { background: #e5e7eb; }
+    .param-group {
+      display: flex;
+      gap: 10px;
+      align-items: center;
+      flex-wrap: wrap;
+      width: 100%;
+      border-top: 1px dashed #d1d5db;
+      padding-top: 10px;
+    }
+    .param-group input[type=range] { width: 110px; }
+    .controls label.plain { font-weight: normal; }
+    #paramInfo { font-size: 14px; color: #4b5563; }
+    #trackInfo { width: 100%; font-size: 14px; font-weight: bold; color: #7c3aed; }
+    #trackInfo:empty { display: none; }
     #filterStatus {
       font-size: 15px;
       font-weight: bold;
@@ -120,8 +133,9 @@
       border-collapse: collapse;
       font-size: 14px;
     }
+    .rank-table th, .rank-table td:not(:nth-child(2)) { white-space: nowrap; }
     .rank-table th, .rank-table td {
-      padding: 10px 8px;
+      padding: 9px 6px;
       border-bottom: 1px solid #e5e7eb;
       text-align: left;
     }
@@ -152,6 +166,45 @@
       height: 100%;
       border-radius: 5px;
     }
+    /* V1 框選工具列 */
+    .v1-tools {
+      display: flex;
+      gap: 8px;
+      align-items: center;
+      justify-content: center;
+      margin-bottom: 6px;
+      font-size: 13px;
+    }
+    .v1-tools button { font-size: 13px; padding: 3px 10px; }
+    button.active { background: #2563eb; color: #ffffff; border-color: #2563eb; }
+    button.active:hover { background: #1d4ed8; }
+    #regionInfo { color: #2563eb; font-weight: bold; }
+    /* V4 權重 */
+    .weights {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 4px 12px;
+      align-items: center;
+      justify-content: center;
+      font-size: 12px;
+      margin-bottom: 8px;
+    }
+    .weights-title { font-weight: bold; }
+    .weight-item { display: flex; align-items: center; gap: 3px; cursor: help; }
+    .weight-item input { width: 60px; }
+    .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
+    .bar-bg.stack { display: flex; }
+    /* V4 肇因差異 */
+    .cause-hint {
+      font-size: 13px;
+      color: #6b7280;
+      text-align: center;
+      padding: 8px;
+      background: #f9fafb;
+      border-radius: 6px;
+      margin-bottom: 8px;
+    }
+    #v4-cause svg { margin-bottom: 6px; }
     /* Tooltip */
     .tooltip {
       position: fixed;
@@ -180,18 +233,16 @@
   <div class="controls">
     <div>
       <label for="hotspotSelect">選定熱點：</label>
+      <!-- 選項依目前 DBSCAN 參數動態產生（populateHotspotSelect） -->
       <select id="hotspotSelect">
         <option value="ALL">全市基準（一般模式）</option>
-        <option value="H1">H1：深夜機車異常區</option>
-        <option value="H2">H2：大型車風險路口</option>
-        <option value="H3">H3：尖峰高件數輕傷區</option>
       </select>
     </div>
     <div>
       <label for="metricSelect">指標：</label>
       <select id="metricSelect">
         <option value="count">事故件數</option>
-        <option value="severity">嚴重度加權 (A1死亡×權重 + A2受傷×1)</option>
+        <option value="severity">嚴重度加權（死亡×權重 + 受傷×1）</option>
       </select>
     </div>
     <div>
@@ -200,6 +251,16 @@
     </div>
     <button id="resetFilterBtn">清除所有篩選</button>
     <span id="filterStatus"></span>
+    <!-- T4：DBSCAN 參數（值來自 hotspots_params.json 的 eps_list / minpts_list） -->
+    <div class="param-group">
+      <label for="epsSlider">DBSCAN 半徑：<span id="epsVal">50</span> m</label>
+      <input type="range" id="epsSlider" min="0" max="5" step="1" value="2">
+      <label for="minPtsSlider">最少件數：<span id="minPtsVal">15</span></label>
+      <input type="range" id="minPtsSlider" min="0" max="4" step="1" value="1">
+      <span id="paramInfo"></span>
+      <label class="plain"><input type="checkbox" id="stableOnly"> 只看穩定熱點（穩定度 ≥ 60%）</label>
+    </div>
+    <div id="trackInfo"></div>
   </div>
 
   <!-- 2×2 四宮格視圖：左上1 右上2 / 左下3 右下4 -->
@@ -207,13 +268,18 @@
     <!-- 左上 1：V1 空間分布與熱點地圖 -->
     <div class="chart-card" id="v1-container">
       <div class="chart-title">V1: 事故空間分布與熱點地圖</div>
-      <div class="chart-subtitle" id="v1-subtitle">滾輪可縮放拖曳，點擊熱點圈可連動診斷其他視圖</div>
+      <div class="chart-subtitle" id="v1-subtitle">滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），紅點＝死亡事故｜點擊熱點圈連動其他視圖</div>
+      <div class="v1-tools">
+        <button id="brushModeBtn">框選區域</button>
+        <button id="clearRegionBtn">清除框選</button>
+        <span id="regionInfo"></span>
+      </div>
       <svg id="v1-svg"></svg>
     </div>
 
     <!-- 右上 2：V2 7×24 時段熱度矩陣 -->
     <div class="chart-card" id="v2-container">
-      <div class="chart-title">V2: 7×24 時段事故熱度矩陣</div>
+      <div class="chart-title" id="v2-title">V2: 7×24 時段事故熱度矩陣</div>
       <div class="chart-subtitle" id="v2-subtitle">目前模式：全市事故分布</div>
       <svg id="v2-svg"></svg>
     </div>
@@ -228,901 +294,6 @@
     <!-- 右下 4：V4 熱點排行與細節比較 -->
     <div class="chart-card" id="v4-container">
       <div class="chart-title">V4: 熱點排行與細節比較</div>
-      <div class="chart-subtitle" id="v4-subtitle">依目前死亡權重動態排序，點擊列項目可同步選取熱點</div>
-      <div id="v4-content" style="overflow-y:auto; max-height:330px;"></div>
-    </div>
-  </div>
-
-  <div class="tooltip" id="tooltip"></div>
-
-<script>
-// =========================================================
-// 1. 全域常數與共享狀態（V1 ~ V4 共同讀寫）
-// =========================================================
-const DAYS = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
-const HOURS = d3.range(0, 24);
-const VEHICLES = ["機車", "小客車", "大貨車/公車", "行人", "腳踏車", "其他"];
-
-// 模擬台北市熱點中心點（正式匯入時可由 Python DBSCAN 結果替換）
-const HOTSPOTS = [
-  { id: "H1", name: "H1 深夜機車異常區", district: "中山/大同交界", lon: 121.525, lat: 25.060, radius: 0.012 },
-  { id: "H2", name: "H2 大型車風險路口", district: "南港/內湖幹道", lon: 121.590, lat: 25.055, radius: 0.013 },
-  { id: "H3", name: "H3 尖峰高件數輕傷區", district: "信義/大安商圈", lon: 121.560, lat: 25.032, radius: 0.014 }
-];
-
-const appState = {
-  hotspotId: "ALL",          // "ALL" 或 "H1" / "H2" / "H3"
-  metric: "count",           // "count" 或 "severity"
-  selectedTimeCell: null,    // { day, hour } 或 null
-  selectedVehiclePair: null, // { v1, v2 } 或 null
-  deathWeight: 3,
-  injuryWeight: 1
-};
-
-let rawData = [];
-
-// =========================================================
-// 2. 資料載入入口
-// =========================================================
-async function init() {
-  // 【正式匯入時】打開這行並註解掉 generateMockData()：
-  // rawData = await d3.json("accidents.json");
-
-  // 【目前開發與展示用】使用含經緯度的模擬台北市資料
-  rawData = generateMockData(3000);
-
-  bindUIEvents();
-  updateAllViews();
-}
-
-function getWeight(d) {
-  if (appState.metric === "count") return 1;
-  return d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
-}
-
-// 取得依 V2 / V3 篩選後的資料（不鎖 hotspot，方便 V1 / V4 比較所有熱點）
-function getCrossFilteredData() {
-  return rawData.filter(d => {
-    if (appState.selectedTimeCell) {
-      if (d.day !== appState.selectedTimeCell.day || d.hour !== appState.selectedTimeCell.hour) return false;
-    }
-    if (appState.selectedVehiclePair) {
-      const p = appState.selectedVehiclePair;
-      const match = (d.v1 === p.v1 && d.v2 === p.v2) || (d.v1 === p.v2 && d.v2 === p.v1);
-      if (!match) return false;
-    }
-    return true;
-  });
-}
-
-// =========================================================
-// 3. V1：事故空間分布與熱點地圖（左上 1）
-// =========================================================
-function renderV1() {
-  const filtered = getCrossFilteredData();
-  const width = 560, height = 310;
-  const margin = { top: 10, right: 20, bottom: 25, left: 20 };
-
-  const svg = d3.select("#v1-svg")
-    .attr("viewBox", `0 0 ${width} ${height}`)
-    .style("width", "100%")
-    .style("background", "#f8fafc")
-    .style("border", "1px solid #e2e8f0")
-    .style("border-radius", "6px");
-  svg.selectAll("*").remove();
-
-  // 經緯度比例尺（台北市範圍）
-  const xScale = d3.scaleLinear().domain([121.48, 121.63]).range([margin.left, width - margin.right]);
-  const yScale = d3.scaleLinear().domain([25.00, 25.095]).range([height - margin.bottom, margin.top]);
-
-  const mapG = svg.append("g");
-
-  // 簡易背景網格（方便看空間相對位置；正式接 TopoJSON 時可直接換成 d3.geoPath）
-  mapG.selectAll(".grid-v")
-    .data(d3.range(121.48, 121.631, 0.02))
-    .enter().append("line")
-    .attr("x1", d => xScale(d)).attr("x2", d => xScale(d))
-    .attr("y1", margin.top).attr("y2", height - margin.bottom)
-    .attr("stroke", "#e2e8f0").attr("stroke-dasharray", "3,3");
-
-  mapG.selectAll(".grid-h")
-    .data(d3.range(25.00, 25.096, 0.02))
-    .enter().append("line")
-    .attr("x1", margin.left).attr("x2", width - margin.right)
-    .attr("y1", d => yScale(d)).attr("y2", d => yScale(d))
-    .attr("stroke", "#e2e8f0").attr("stroke-dasharray", "3,3");
-
-  // 計算各熱點在目前篩選下的統計
-  const hsStats = {};
-  HOTSPOTS.forEach(h => hsStats[h.id] = { count: 0, deaths: 0, injuries: 0, sev: 0 });
-  filtered.forEach(d => {
-    if (d.hotspot_id && hsStats[d.hotspot_id]) {
-      hsStats[d.hotspot_id].count += 1;
-      hsStats[d.hotspot_id].deaths += d.deaths;
-      hsStats[d.hotspot_id].injuries += d.injuries;
-      hsStats[d.hotspot_id].sev += d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
-    }
-  });
-
-  // 繪製個別事故點位
-  const dotPoints = filtered.slice(0, 1200); // 控制渲染效能
-  mapG.selectAll("circle.acc-dot")
-    .data(dotPoints)
-    .enter()
-    .append("circle")
-    .attr("class", "acc-dot")
-    .attr("cx", d => xScale(d.lon))
-    .attr("cy", d => yScale(d.lat))
-    .attr("r", d => d.deaths > 0 ? 3.5 : 2)
-    .attr("fill", d => d.deaths > 0 ? "#b91c1c" : "#64748b")
-    .attr("fill-opacity", d => {
-      if (appState.hotspotId === "ALL") return d.deaths > 0 ? 0.85 : 0.3;
-      return d.hotspot_id === appState.hotspotId ? 0.85 : 0.08;
-    });
-
-  // 熱點嚴重度色盤
-  const maxSev = d3.max(HOTSPOTS, h => hsStats[h.id].sev) || 1;
-  const hsColor = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxSev]);
-
-  // 繪製 DBSCAN 熱點圈
-  mapG.selectAll("circle.hotspot-circle")
-    .data(HOTSPOTS)
-    .enter()
-    .append("circle")
-    .attr("class", d => appState.hotspotId === d.id ? "hotspot-circle selected" : "hotspot-circle")
-    .attr("cx", d => xScale(d.lon))
-    .attr("cy", d => yScale(d.lat))
-    .attr("r", d => Math.abs(xScale(d.lon + d.radius) - xScale(d.lon)))
-    .attr("fill", d => hsColor(hsStats[d.id].sev))
-    .attr("fill-opacity", d => appState.hotspotId === "ALL" || appState.hotspotId === d.id ? 0.35 : 0.12)
-    .attr("stroke", d => hsColor(hsStats[d.id].sev))
-    .attr("stroke-width", 2)
-    .on("mousemove", d => {
-      const s = hsStats[d.id];
-      showTooltip(d3.event, `
-        <b>${d.name}</b> (${d.district})<br>
-        符合篩選件數：${s.count} 件<br>
-        死亡：${s.deaths} / 受傷：${s.injuries}<br>
-        嚴重度加權分：<b>${s.sev}</b><br>
-        <span style="color:#93c5fd;">點擊切換 V2/V3 差異模式</span>
-      `);
-    })
-    .on("mouseleave", hideTooltip)
-    .on("click", d => {
-      appState.hotspotId = (appState.hotspotId === d.id) ? "ALL" : d.id;
-      d3.select("#hotspotSelect").property("value", appState.hotspotId);
-      updateAllViews();
-    });
-
-  // 熱點文字標籤
-  mapG.selectAll("text.hs-label")
-    .data(HOTSPOTS)
-    .enter()
-    .append("text")
-    .attr("class", "hs-label")
-    .attr("x", d => xScale(d.lon))
-    .attr("y", d => yScale(d.lat) - Math.abs(xScale(d.lon + d.radius) - xScale(d.lon)) - 5)
-    .attr("text-anchor", "middle")
-    .attr("font-size", "12px")
-    .attr("font-weight", "bold")
-    .attr("fill", "#111827")
-    .text(d => d.id);
-
-  // 啟用 D3 v5 Zoom & Pan
-  const zoom = d3.zoom()
-    .scaleExtent([0.8, 6])
-    .on("zoom", () => {
-      mapG.attr("transform", d3.event.transform);
-    });
-  svg.call(zoom);
-}
-
-// =========================================================
-// 4. V2：7×24 時段熱度矩陣（右上 2）
-// =========================================================
-function computeV2Matrix() {
-  const baseMap = new Map();
-  let baseTotal = 0;
-  const subMap = new Map();
-  let subTotal = 0;
-
-  rawData.forEach(d => {
-    if (appState.selectedVehiclePair) {
-      const p = appState.selectedVehiclePair;
-      const match = (d.v1 === p.v1 && d.v2 === p.v2) || (d.v1 === p.v2 && d.v2 === p.v1);
-      if (!match) return;
-    }
-
-    const w = getWeight(d);
-    const key = `${d.day}-${d.hour}`;
-    baseMap.set(key, (baseMap.get(key) || 0) + w);
-    baseTotal += w;
-
-    if (appState.hotspotId === "ALL" || d.hotspot_id === appState.hotspotId) {
-      subMap.set(key, (subMap.get(key) || 0) + w);
-      subTotal += w;
-    }
-  });
-
-  const cells = [];
-  for (let day = 0; day < 7; day++) {
-    for (let hour = 0; hour < 24; hour++) {
-      const key = `${day}-${hour}`;
-      const baseVal = baseMap.get(key) || 0;
-      const subVal = subMap.get(key) || 0;
-      const baseRatio = baseTotal > 0 ? baseVal / baseTotal : 0;
-      const subRatio = subTotal > 0 ? subVal / subTotal : 0;
-      const lift = (baseRatio > 0) ? (subRatio / baseRatio) : 0;
-      cells.push({ day, hour, value: subVal, baseValue: baseVal, lift });
-    }
-  }
-  return cells;
-}
-
-function renderV2() {
-  const cells = computeV2Matrix();
-  const isDiffMode = appState.hotspotId !== "ALL";
-
-  d3.select("#v2-subtitle").text(
-    isDiffMode
-      ? `差異模式 (Lift)：${appState.hotspotId} 相對全市基準（>1 紅＝高於平均，<1 藍＝低於平均）`
-      : `一般模式：全市分布（${appState.metric === "count" ? "件數" : "嚴重度"}）`
-  );
-
-  const width = 560, height = 310;
-  const margin = { top: 15, right: 20, bottom: 60, left: 45 };
-  const innerW = width - margin.left - margin.right;
-  const innerH = height - margin.top - margin.bottom;
-
-  const svg = d3.select("#v2-svg")
-    .attr("viewBox", `0 0 ${width} ${height}`)
-    .style("width", "100%");
-  svg.selectAll("*").remove();
-
-  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
-  const x = d3.scaleBand().domain(HOURS).range([0, innerW]).padding(0.05);
-  const y = d3.scaleBand().domain(d3.range(7)).range([0, innerH]).padding(0.05);
-
-  const maxVal = d3.max(cells, d => d.value) || 1;
-  const colorScale = isDiffMode
-    ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
-    : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
-
-  g.selectAll("rect.cell")
-    .data(cells)
-    .enter()
-    .append("rect")
-    .attr("class", d => {
-      const sel = appState.selectedTimeCell &&
-                  appState.selectedTimeCell.day === d.day &&
-                  appState.selectedTimeCell.hour === d.hour;
-      return sel ? "cell selected" : "cell";
-    })
-    .attr("x", d => x(d.hour))
-    .attr("y", d => y(d.day))
-    .attr("width", x.bandwidth())
-    .attr("height", y.bandwidth())
-    .attr("fill", d => d.value === 0 ? "#f3f4f6" : (isDiffMode ? colorScale(d.lift) : colorScale(d.value)))
-    .on("mousemove", d => {
-      showTooltip(d3.event, `
-        <b>${DAYS[d.day]} ${d.hour}:00–${d.hour + 1}:00</b><br>
-        數值：${d.value}<br>
-        ${isDiffMode ? `全市基準：${d.baseValue}<br>Lift 差異分數：<b>${d.lift.toFixed(2)}x</b>` : "點擊可篩選此時段"}
-      `);
-    })
-    .on("mouseleave", hideTooltip)
-    .on("click", d => {
-      const same = appState.selectedTimeCell &&
-                   appState.selectedTimeCell.day === d.day &&
-                   appState.selectedTimeCell.hour === d.hour;
-      appState.selectedTimeCell = same ? null : { day: d.day, hour: d.hour };
-      updateAllViews();
-    });
-
-  g.append("g").attr("transform", `translate(0,${innerH})`).call(d3.axisBottom(x).tickFormat(h => `${h}`));
-  g.append("g").call(d3.axisLeft(y).tickFormat(i => DAYS[i]));
-
-  drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, isDiffMode ? [0, 1.0, 2.5] : [0, maxVal], isDiffMode ? "Lift 差異倍率（1.0 = 全市平均）" : "數值大小");
-}
-
-// =========================================================
-// 5. V3：車種碰撞組合矩陣（左下 3）
-// =========================================================
-function computeV3Matrix() {
-  const baseMap = new Map();
-  let baseTotal = 0;
-  const subMap = new Map();
-  let subTotal = 0;
-
-  rawData.forEach(d => {
-    if (appState.selectedTimeCell) {
-      if (d.day !== appState.selectedTimeCell.day || d.hour !== appState.selectedTimeCell.hour) return;
-    }
-
-    const w = getWeight(d);
-    const key = `${d.v1}|${d.v2}`;
-    baseMap.set(key, (baseMap.get(key) || 0) + w);
-    baseTotal += w;
-
-    if (appState.hotspotId === "ALL" || d.hotspot_id === appState.hotspotId) {
-      subMap.set(key, (subMap.get(key) || 0) + w);
-      subTotal += w;
-    }
-  });
-
-  const cells = [];
-  VEHICLES.forEach(v1 => {
-    VEHICLES.forEach(v2 => {
-      const key = `${v1}|${v2}`;
-      const baseVal = baseMap.get(key) || 0;
-      const subVal = subMap.get(key) || 0;
-      const baseRatio = baseTotal > 0 ? baseVal / baseTotal : 0;
-      const subRatio = subTotal > 0 ? subVal / subTotal : 0;
-      const lift = (baseRatio > 0) ? (subRatio / baseRatio) : 0;
-      cells.push({ v1, v2, value: subVal, baseValue: baseVal, lift });
-    });
-  });
-  return cells;
-}
-
-function renderV3() {
-  const cells = computeV3Matrix();
-  const isDiffMode = appState.hotspotId !== "ALL";
-
-  d3.select("#v3-subtitle").text(
-    isDiffMode
-      ? `差異模式 (Lift)：${appState.hotspotId} 相對全市基準`
-      : `一般模式：全市碰撞分布（${appState.metric === "count" ? "件數" : "嚴重度"}）`
-  );
-
-  const width = 520, height = 330;
-  const margin = { top: 15, right: 20, bottom: 75, left: 90 };
-  const innerW = width - margin.left - margin.right;
-  const innerH = height - margin.top - margin.bottom;
-
-  const svg = d3.select("#v3-svg")
-    .attr("viewBox", `0 0 ${width} ${height}`)
-    .style("width", "100%");
-  svg.selectAll("*").remove();
-
-  const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
-  const x = d3.scaleBand().domain(VEHICLES).range([0, innerW]).padding(0.06);
-  const y = d3.scaleBand().domain(VEHICLES).range([0, innerH]).padding(0.06);
-
-  const maxVal = d3.max(cells, d => d.value) || 1;
-  const colorScale = isDiffMode
-    ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
-    : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
-
-  g.selectAll("rect.cell")
-    .data(cells)
-    .enter()
-    .append("rect")
-    .attr("class", d => {
-      const sel = appState.selectedVehiclePair &&
-                  appState.selectedVehiclePair.v1 === d.v1 &&
-                  appState.selectedVehiclePair.v2 === d.v2;
-      return sel ? "cell selected" : "cell";
-    })
-    .attr("x", d => x(d.v2))
-    .attr("y", d => y(d.v1))
-    .attr("width", x.bandwidth())
-    .attr("height", y.bandwidth())
-    .attr("fill", d => d.value === 0 ? "#f3f4f6" : (isDiffMode ? colorScale(d.lift) : colorScale(d.value)))
-    .on("mousemove", d => {
-      showTooltip(d3.event, `
-        <b>${d.v1} × ${d.v2}</b><br>
-        數值：${d.value}<br>
-        ${isDiffMode ? `全市基準：${d.baseValue}<br>Lift 差異分數：<b>${d.lift.toFixed(2)}x</b>` : "點擊可篩選此碰撞組合"}
-      `);
-    })
-    .on("mouseleave", hideTooltip)
-    .on("click", d => {
-      const same = appState.selectedVehiclePair &&
-                   appState.selectedVehiclePair.v1 === d.v1 &&
-                   appState.selectedVehiclePair.v2 === d.v2;
-      appState.selectedVehiclePair = same ? null : { v1: d.v1, v2: d.v2 };
-      updateAllViews();
-    });
-
-  g.append("g")
-    .attr("transform", `translate(0,${innerH})`)
-    .call(d3.axisBottom(x))
-    .selectAll("text")
-    .attr("transform", "rotate(-20)")
-    .style("text-anchor", "end");
-  g.append("g").call(d3.axisLeft(y));
-
-  drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, isDiffMode ? [0, 1.0, 2.5] : [0, maxVal], isDiffMode ? "Lift 差異倍率（1.0 = 全市平均）" : "數值大小");
-}
-
-// =========================================================
-// 6. V4：熱點排行與細節比較（右下 4）
-// =========================================================
-function renderV4() {
-  const filtered = getCrossFilteredData();
-
-  // 統計各熱點指標
-  const rows = HOTSPOTS.map(h => {
-    const items = filtered.filter(d => d.hotspot_id === h.id);
-    const count = items.length;
-    const deaths = d3.sum(items, d => d.deaths);
-    const injuries = d3.sum(items, d => d.injuries);
-    const severity = deaths * appState.deathWeight + injuries * appState.injuryWeight;
-    const avgSeverity = count > 0 ? (severity / count) : 0;
-    return {
-      id: h.id,
-      name: h.name,
-      district: h.district,
-      count,
-      deaths,
-      injuries,
-      severity,
-      avgSeverity
-    };
-  });
-
-  // 依目前選定指標排序
-  rows.sort((a, b) => appState.metric === "count" ? b.count - a.count : b.severity - a.severity);
-
-  const maxScore = d3.max(rows, d => appState.metric === "count" ? d.count : d.severity) || 1;
-  const container = d3.select("#v4-content");
-  container.html("");
-
-  const table = container.append("table").attr("class", "rank-table");
-  const thead = table.append("thead").append("tr");
-  ["排名", "熱點區域", "件數", "死/傷", "平均嚴重度", "優先分數比較"].forEach(text => {
-    thead.append("th").text(text);
-  });
-
-  const tbody = table.append("tbody");
-  const tr = tbody.selectAll("tr")
-    .data(rows)
-    .enter()
-    .append("tr")
-    .attr("class", d => appState.hotspotId === d.id ? "rank-row selected" : "rank-row")
-    .on("click", d => {
-      appState.hotspotId = (appState.hotspotId === d.id) ? "ALL" : d.id;
-      d3.select("#hotspotSelect").property("value", appState.hotspotId);
-      updateAllViews();
-    });
-
-  tr.append("td").text((d, i) => `#${i + 1}`);
-  tr.append("td").html(d => `<b>${d.name}</b><br><span style="font-size:12px;color:#6b7280;">${d.district}</span>`);
-  tr.append("td").text(d => d.count);
-  tr.append("td").html(d => `<span style="color:#b91c1c;font-weight:bold;">${d.deaths}</span> / ${d.injuries}`);
-  tr.append("td").text(d => d.avgSeverity.toFixed(2));
-
-  const barTd = tr.append("td").style("width", "160px");
-  barTd.append("div").style("font-size", "12px").style("margin-bottom", "3px")
-    .text(d => appState.metric === "count" ? `${d.count} 件` : `${d.severity} 分`);
-  barTd.append("div").attr("class", "bar-bg")
-    .append("div").attr("class", "bar-fill")
-    .style("width", d => `${((appState.metric === "count" ? d.count : d.severity) / maxScore) * 100}%`)
-    .style("background", d => appState.hotspotId === d.id ? "#2563eb" : "#ea580c");
-}
-
-// =========================================================
-// 7. 共用輔助函式
-// =========================================================
-function drawHorizontalLegend(svg, xPos, yPos, width, colorScale, domainVals, labelText) {
-  const gradId = "grad-" + Math.random().toString(36).slice(2, 8);
-  const defs = svg.append("defs");
-  const grad = defs.append("linearGradient").attr("id", gradId);
-
-  const stops = d3.range(0, 1.05, 0.1);
-  const minD = domainVals[0];
-  const maxD = domainVals[domainVals.length - 1];
-  grad.selectAll("stop")
-    .data(stops)
-    .enter()
-    .append("stop")
-    .attr("offset", d => `${d * 100}%`)
-    .attr("stop-color", d => colorScale(minD + d * (maxD - minD)));
-
-  const lg = svg.append("g").attr("transform", `translate(${xPos}, ${yPos})`);
-  lg.append("rect").attr("width", width).attr("height", 10).style("fill", `url(#${gradId})`);
-  lg.append("text").attr("x", 0).attr("y", -6).attr("font-size", "13px").text(`${minD}`);
-  lg.append("text").attr("x", width / 2).attr("y", -6).attr("text-anchor", "middle").attr("font-size", "13px").text(labelText);
-  lg.append("text").attr("x", width).attr("y", -6).attr("text-anchor", "end").attr("font-size", "13px").text(`${maxD.toFixed(0)}`);
-}
-
-const tooltip = d3.select("#tooltip");
-function showTooltip(event, html) {
-  tooltip.html(html)
-    .style("left", (event.clientX + 14) + "px")
-    .style("top", (event.clientY + 14) + "px")
-    .style("opacity", 1);
-}
-function hideTooltip() {
-  tooltip.style("opacity", 0);
-}
-
-function updateAllViews() {
-  renderV1();
-  renderV2();
-  renderV3();
-  renderV4();
-
-  const parts = [];
-  if (appState.hotspotId !== "ALL") parts.push(`熱點：${appState.hotspotId}`);
-  if (appState.selectedTimeCell) parts.push(`時段：${DAYS[appState.selectedTimeCell.day]} ${appState.selectedTimeCell.hour}:00`);
-  if (appState.selectedVehiclePair) parts.push(`車種：${appState.selectedVehiclePair.v1} × ${appState.selectedVehiclePair.v2}`);
-  d3.select("#filterStatus").text(parts.length ? "目前篩選 → " + parts.join(" | ") : "");
-}
-
-function bindUIEvents() {
-  d3.select("#hotspotSelect").on("change", function() {
-    appState.hotspotId = this.value;
-    updateAllViews();
-  });
-  d3.select("#metricSelect").on("change", function() {
-    appState.metric = this.value;
-    updateAllViews();
-  });
-  d3.select("#deathWeightSlider").on("input", function() {
-    appState.deathWeight = +this.value;
-    d3.select("#deathWeightVal").text(appState.deathWeight);
-    updateAllViews();
-  });
-  d3.select("#resetFilterBtn").on("click", () => {
-    appState.hotspotId = "ALL";
-    appState.selectedTimeCell = null;
-    appState.selectedVehiclePair = null;
-    d3.select("#hotspotSelect").property("value", "ALL");
-    updateAllViews();
-  });
-}
-
-// =========================================================
-// 8. 模擬假資料產生器（含經緯度與 3 個不同風險特徵的熱點）
-// =========================================================
-function generateMockData(n) {
-  const arr = [];
-  for (let i = 0; i < n; i++) {
-    const r = Math.random();
-    let hotspot_id = null;
-    let lon = 121.49 + Math.random() * 0.13;
-    let lat = 25.01 + Math.random() * 0.08;
-    let day = Math.floor(Math.random() * 7);
-    let hour = Math.floor(Math.random() * 24);
-    let v1 = VEHICLES[Math.floor(Math.random() * VEHICLES.length)];
-    let v2 = VEHICLES[Math.floor(Math.random() * VEHICLES.length)];
-    let deaths = Math.random() < 0.02 ? 1 : 0;
-    let injuries = Math.floor(Math.random() * 3) + 1;
-
-    if (r < 0.14) {
-      // H1：深夜機車異常區（件數少但致命率高）
-      hotspot_id = "H1";
-      lon = HOTSPOTS[0].lon + (Math.random() - 0.5) * 0.018;
-      lat = HOTSPOTS[0].lat + (Math.random() - 0.5) * 0.015;
-      hour = [22, 23, 0, 1, 2][Math.floor(Math.random() * 5)];
-      v1 = "機車";
-      v2 = Math.random() < 0.7 ? "小客車" : "其他";
-      deaths = Math.random() < 0.14 ? 1 : 0;
-    } else if (r < 0.28) {
-      // H2：白天大型車風險路口
-      hotspot_id = "H2";
-      lon = HOTSPOTS[1].lon + (Math.random() - 0.5) * 0.02;
-      lat = HOTSPOTS[1].lat + (Math.random() - 0.5) * 0.016;
-      hour = [8, 9, 10, 14, 17][Math.floor(Math.random() * 5)];
-      v1 = "大貨車/公車";
-      v2 = Math.random() < 0.6 ? "機車" : "行人";
-      deaths = Math.random() < 0.12 ? 1 : 0;
-    } else if (r < 0.52) {
-      // H3：尖峰高件數輕傷區（件數多但多為輕傷）
-      hotspot_id = "H3";
-      lon = HOTSPOTS[2].lon + (Math.random() - 0.5) * 0.022;
-      lat = HOTSPOTS[2].lat + (Math.random() - 0.5) * 0.018;
-      hour = [8, 9, 17, 18, 19][Math.floor(Math.random() * 5)];
-      v1 = "小客車";
-      v2 = Math.random() < 0.65 ? "機車" : "小客車";
-      deaths = Math.random() < 0.005 ? 1 : 0;
-    }
-
-    arr.push({ id: `M${i}`, lon, lat, day, hour, v1, v2, deaths, injuries, hotspot_id });
-  }
-  return arr;
-}
-
-init();
-</script>
-</body>
-=======
-<!DOCTYPE html>
-<html lang="zh-Hant">
-<head>
-  <meta charset="UTF-8">
-  <title>CRASH: Crash Risk Analysis of Spatiotemporal Hotspots</title>
-  <!-- 依規定離線載入本機端 d3.js (v5) -->
-  <script src="d3.v5.min.js"></script>
-  <style>
-    * { box-sizing: border-box; }
-    body {
-      font-family: Arial, "Microsoft JhengHei", sans-serif;
-      margin: 20px 26px;
-      background-color: #f4f6f8;
-      color: #1f2937;
-    }
-    header {
-      margin-bottom: 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 12px;
-    }
-    header h1 {
-      font-size: 26px;
-      margin: 0 0 4px 0;
-      color: #111827;
-    }
-    header .subtitle {
-      font-size: 14px;
-      color: #4b5563;
-      margin: 0;
-    }
-    #langToggleBtn {
-      font-size: 14px;
-      font-weight: bold;
-      padding: 8px 16px;
-      border: 1.5px solid #2563eb;
-      border-radius: 6px;
-      background: #eff6ff;
-      color: #1d4ed8;
-      cursor: pointer;
-    }
-    #langToggleBtn:hover { background: #dbeafe; }
-    .controls {
-      display: flex;
-      gap: 20px;
-      align-items: center;
-      background: #ffffff;
-      padding: 14px 20px;
-      border-radius: 8px;
-      border: 1px solid #d1d5db;
-      margin-bottom: 18px;
-      flex-wrap: wrap;
-      font-size: 15px;
-    }
-    .controls label {
-      font-size: 15px;
-      font-weight: bold;
-      margin-right: 6px;
-    }
-    .controls select, button {
-      font-size: 14px;
-      padding: 6px 12px;
-      border: 1px solid #9ca3af;
-      border-radius: 6px;
-      background: #f9fafb;
-    }
-    button { cursor: pointer; }
-    button:hover { background: #e5e7eb; }
-    .param-group {
-      display: flex;
-      gap: 10px;
-      align-items: center;
-      flex-wrap: wrap;
-      width: 100%;
-      border-top: 1px dashed #d1d5db;
-      padding-top: 10px;
-    }
-    .param-group input[type=range] { width: 110px; }
-    .controls label.plain { font-weight: normal; }
-    #paramInfo { font-size: 14px; color: #4b5563; }
-    #trackInfo { width: 100%; font-size: 14px; font-weight: bold; color: #7c3aed; }
-    #trackInfo:empty { display: none; }
-    #filterStatus {
-      font-size: 15px;
-      font-weight: bold;
-      color: #2563eb;
-    }
-    .dashboard {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      grid-template-rows: auto auto;
-      gap: 18px;
-    }
-    .chart-card {
-      background: #ffffff;
-      border: 1px solid #d1d5db;
-      border-radius: 8px;
-      padding: 16px;
-      box-shadow: 0 2px 4px rgba(0,0,0,0.05);
-      position: relative;
-      display: flex;
-      flex-direction: column;
-    }
-    .chart-title {
-      font-size: 19px;
-      font-weight: bold;
-      text-align: center;
-      margin-bottom: 4px;
-    }
-    .chart-subtitle {
-      font-size: 13px;
-      color: #4b5563;
-      text-align: center;
-      margin-bottom: 10px;
-    }
-    .hotspot-circle {
-      cursor: pointer;
-      transition: stroke-width 0.15s, fill-opacity 0.15s;
-    }
-    .hotspot-circle:hover { stroke-width: 3px; }
-    .hotspot-circle.selected {
-      stroke: #111827 !important;
-      stroke-width: 3.5px;
-      stroke-dasharray: 6, 3;
-    }
-    .cell {
-      stroke: #ffffff;
-      stroke-width: 1px;
-      cursor: pointer;
-    }
-    .cell:hover {
-      stroke: #111827;
-      stroke-width: 2px;
-    }
-    .cell.selected {
-      stroke: #000000;
-      stroke-width: 2.5px;
-    }
-    .rank-table {
-      width: 100%;
-      border-collapse: collapse;
-      font-size: 14px;
-    }
-    .rank-table th, .rank-table td:not(:nth-child(2)) { white-space: nowrap; }
-    .rank-table th, .rank-table td {
-      padding: 9px 6px;
-      border-bottom: 1px solid #e5e7eb;
-      text-align: left;
-    }
-    .rank-table th {
-      background-color: #f9fafb;
-      font-weight: bold;
-      color: #374151;
-    }
-    .rank-row {
-      cursor: pointer;
-      transition: background-color 0.12s;
-    }
-    .rank-row:hover { background-color: #f3f4f6; }
-    .rank-row.selected {
-      background-color: #dbeafe;
-      font-weight: bold;
-    }
-    .bar-bg {
-      width: 100%;
-      height: 10px;
-      background: #e5e7eb;
-      border-radius: 5px;
-      overflow: hidden;
-    }
-    .bar-fill { height: 100%; border-radius: 5px; }
-    .v1-tools {
-      display: flex;
-      gap: 8px;
-      align-items: center;
-      justify-content: center;
-      margin-bottom: 6px;
-      font-size: 13px;
-    }
-    .v1-tools button { font-size: 13px; padding: 3px 10px; }
-    button.active { background: #2563eb; color: #ffffff; border-color: #2563eb; }
-    button.active:hover { background: #1d4ed8; }
-    #regionInfo { color: #2563eb; font-weight: bold; }
-    .weights {
-      display: flex;
-      flex-wrap: wrap;
-      gap: 4px 12px;
-      align-items: center;
-      justify-content: center;
-      font-size: 12px;
-      margin-bottom: 8px;
-    }
-    .weights-title { font-weight: bold; }
-    .weight-item { display: flex; align-items: center; gap: 3px; cursor: help; }
-    .weight-item input { width: 60px; }
-    .swatch { width: 10px; height: 10px; border-radius: 2px; display: inline-block; }
-    .bar-bg.stack { display: flex; }
-    .cause-hint {
-      font-size: 13px;
-      color: #6b7280;
-      text-align: center;
-      padding: 8px;
-      background: #f9fafb;
-      border-radius: 6px;
-      margin-bottom: 8px;
-    }
-    #v4-cause svg { margin-bottom: 6px; }
-    .tooltip {
-      position: fixed;
-      pointer-events: none;
-      background: rgba(17, 24, 39, 0.95);
-      color: #fff;
-      padding: 10px 14px;
-      border-radius: 6px;
-      font-size: 14px;
-      line-height: 1.6;
-      opacity: 0;
-      transition: opacity 0.1s;
-      z-index: 100;
-      box-shadow: 0 4px 10px rgba(0,0,0,0.2);
-    }
-  </style>
-</head>
-<body>
-
-  <header>
-    <div>
-      <h1>CRASH: Crash Risk Analysis of Spatiotemporal Hotspots</h1>
-      <p class="subtitle">Visual Diagnosis and Prioritization of Urban Traffic Accident Hotspots</p>
-    </div>
-    <button id="langToggleBtn">EN / 中文</button>
-  </header>
-
-  <!-- 全域控制列 -->
-  <div class="controls">
-    <div>
-      <label for="hotspotSelect" id="lblHotspotSelect">選定熱點：</label>
-      <select id="hotspotSelect">
-        <option value="ALL">全市基準（一般模式）</option>
-      </select>
-    </div>
-    <div>
-      <label for="metricSelect" id="lblMetricSelect">指標：</label>
-      <select id="metricSelect">
-        <option value="count" id="optCount">事故件數</option>
-        <option value="severity" id="optSeverity">嚴重度加權（死亡×權重 + 受傷×1）</option>
-      </select>
-    </div>
-    <div>
-      <label for="deathWeightSlider"><span id="lblDeathWeight">死亡權重：</span><span id="deathWeightVal">3</span></label>
-      <input type="range" id="deathWeightSlider" min="1" max="10" value="3">
-    </div>
-    <button id="resetFilterBtn">清除所有篩選</button>
-    <span id="filterStatus"></span>
-    <div class="param-group">
-      <label for="epsSlider"><span id="lblEps">DBSCAN 半徑：</span><span id="epsVal">50</span> m</label>
-      <input type="range" id="epsSlider" min="0" max="5" step="1" value="2">
-      <label for="minPtsSlider"><span id="lblMinPts">最少件數：</span><span id="minPtsVal">15</span></label>
-      <input type="range" id="minPtsSlider" min="0" max="4" step="1" value="1">
-      <span id="paramInfo"></span>
-      <label class="plain"><input type="checkbox" id="stableOnly"> <span id="lblStableOnly">只看穩定熱點（穩定度 ≥ 60%）</span></label>
-    </div>
-    <div id="trackInfo"></div>
-  </div>
-
-  <!-- 2×2 四宮格視圖 -->
-  <div class="dashboard">
-    <div class="chart-card" id="v1-container">
-      <div class="chart-title" id="v1-title">V1: 事故空間分布與熱點地圖</div>
-      <div class="chart-subtitle" id="v1-subtitle">滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），紅點＝死亡事故｜點擊熱點圈連動其他視圖</div>
-      <div class="v1-tools">
-        <button id="brushModeBtn">框選區域</button>
-        <button id="clearRegionBtn">清除框選</button>
-        <span id="regionInfo"></span>
-      </div>
-      <svg id="v1-svg"></svg>
-    </div>
-
-    <div class="chart-card" id="v2-container">
-      <div class="chart-title" id="v2-title">V2: 7×24 時段事故熱度矩陣</div>
-      <div class="chart-subtitle" id="v2-subtitle">目前模式：全市事故分布</div>
-      <svg id="v2-svg"></svg>
-    </div>
-
-    <div class="chart-card" id="v3-container">
-      <div class="chart-title" id="v3-title">V3: 車種碰撞組合矩陣</div>
-      <div class="chart-subtitle" id="v3-subtitle">目前模式：全市碰撞分布</div>
-      <svg id="v3-svg"></svg>
-    </div>
-
-    <div class="chart-card" id="v4-container">
-      <div class="chart-title" id="v4-title">V4: 熱點排行與細節比較</div>
       <div class="chart-subtitle" id="v4-subtitle">依加權優先分數排序（各指標先標準化到 0–1 再加權）｜點擊列可選取熱點</div>
       <div id="v4-weights" class="weights"></div>
       <div id="v4-cause"></div>
@@ -1134,173 +305,40 @@ init();
 
 <script>
 // =========================================================
-// 0. 雙語對照字典（僅影響畫面顯示，底層篩選與統計仍使用原始中文 Key）
-// =========================================================
-const DATA_LABEL_EN = {
-  // 星期
-  "週一": "Mon", "週二": "Tue", "週三": "Wed", "週四": "Thu",
-  "週五": "Fri", "週六": "Sat", "週日": "Sun",
-  // 平日／假日 & 時段
-  "平日": "Weekday", "假日": "Weekend",
-  "深夜": "Late Night", "早尖峰": "AM Peak", "日間": "Daytime",
-  "晚尖峰": "PM Peak", "夜間": "Night",
-  // 車種（6 類）
-  "機車": "Motorcycle",
-  "小客車": "Passenger Car",
-  "大貨車/公車": "Truck / Bus",
-  "行人": "Pedestrian",
-  "腳踏車": "Bicycle",
-  "其他": "Other",
-  // 肇因分組（10 類）
-  "跟車變換車道": "Following / Lane Change",
-  "路口未讓車": "Failure to Yield",
-  "轉彎迴轉不當": "Improper Turn / U-turn",
-  "分心未注意": "Distraction / Inattention",
-  "不明": "Unknown",
-  "違反號誌標線": "Signal / Marking Viol.",
-  "未禮讓行人": "Yield to Pedestrian",
-  "超速酒駕": "Speeding / DUI",
-  "行人因素": "Pedestrian Factor",
-  // 行政區（12 區）
-  "士林區": "Shilin", "大同區": "Datong", "大安區": "Da'an",
-  "中山區": "Zhongshan", "中正區": "Zhongzheng", "內湖區": "Neihu",
-  "文山區": "Wenshan", "北投區": "Beitou", "松山區": "Songshan",
-  "信義區": "Xinyi", "南港區": "Nangang", "萬華區": "Wanhua",
-  // 優先分數指標
-  "件數": "Count",
-  "平均嚴重度": "Avg. Severity",
-  "行人/自行車": "Ped/Bike",
-  "工程可改善": "Eng.-Addressable",
-  "穩定度": "Stability"
-};
-
-const RANK_FACTOR_DESC_EN = {
-  count: "Number of crashes under current filters",
-  sev: "Average of (deaths × death weight + injuries) per crash",
-  vru: "Share of crashes involving pedestrians or bicycles (47% of fatal crashes vs. 15% overall)",
-  eng: "Share of causes addressable by engineering (failure to yield, improper turn, signal/marking violation, yield to pedestrian)",
-  stab: "Average share of the 30 DBSCAN settings where these crashes remain in a hotspot"
-};
-
-const I18N = {
-  zh: {
-    hotspotSelect: "選定熱點：",
-    allCityOption: "全市基準（一般模式）",
-    metricSelect: "指標：",
-    optCount: "事故件數",
-    optSeverity: "嚴重度加權（死亡×權重 + 受傷×1）",
-    deathWeight: "死亡權重：",
-    resetFilter: "清除所有篩選",
-    eps: "DBSCAN 半徑：",
-    minPts: "最少件數：",
-    stableOnly: "只看穩定熱點（穩定度 ≥ 60%）",
-    v1Title: "V1: 事故空間分布與熱點地圖",
-    v1Subtitle: "滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），紅點＝死亡事故｜點擊熱點圈連動其他視圖",
-    brushBtn: "框選區域",
-    brushBtnActive: "框選中（再按一次回到平移）",
-    clearRegionBtn: "清除框選",
-    v2Title: "V2: 7×24 時段事故熱度矩陣",
-    v2TitleDiff: "V2: 時段差異矩陣（平日/假日 × 5 時段）",
-    v3Title: "V3: 車種碰撞組合矩陣",
-    v4Title: "V4: 熱點排行與細節比較",
-    v4Subtitle: "依加權優先分數排序（各指標先標準化到 0–1 再加權）｜點擊列可選取熱點",
-    weightsTitle: "優先分數權重：",
-    fatalCrash: "死亡事故",
-    hexLegend: "每格事故件數",
-    hsSevLegend: "熱點嚴重度",
-    metricVal: "數值大小",
-    liftLegend: "Lift＝熱點占比 ÷ 全市占比（紅＝偏高、藍＝偏低）",
-    sig: "顯著",
-    nonSig: "不顯著（淡化）",
-    sigNote: q => `Poisson 檢定 + BH 校正，q < ${q}`,
-    tableHeaders: ["排名", "熱點區域", "件數", "死/傷", "穩定度", "優先分數（堆疊＝各指標貢獻）"],
-    emptyTable: "目前的篩選條件下，沒有任何事故落在熱點內。可放寬篩選或調整 DBSCAN 參數。",
-    filterPrefix: "目前篩選 → ",
-    regionTag: "區域：V1 框選",
-    regionInfo: n => `框內 ${n} 件事故`,
-    paramInfo: (cnt, pct) => `→ ${cnt} 個熱點，涵蓋 ${pct}% 事故`
-  },
-  en: {
-    hotspotSelect: "Hotspot:",
-    allCityOption: "Citywide Baseline (Normal)",
-    metricSelect: "Metric:",
-    optCount: "Crash Count",
-    optSeverity: "Weighted Severity (Deaths×W + Injuries)",
-    deathWeight: "Death Weight:",
-    resetFilter: "Clear All Filters",
-    eps: "DBSCAN eps:",
-    minPts: "minPts:",
-    stableOnly: "Stable hotspots only (stability ≥ 60%)",
-    v1Title: "V1: Spatial Distribution & Hotspots",
-    v1Subtitle: "Scroll to zoom, drag to pan | Gray hexbin = density, circles = DBSCAN hotspots (color = severity), red dots = fatal crashes | Click to link",
-    brushBtn: "Brush Region",
-    brushBtnActive: "Brushing (click to pan)",
-    clearRegionBtn: "Clear Region",
-    v2Title: "V2: 7×24 Temporal Crash Heatmap",
-    v2TitleDiff: "V2: Temporal Lift Matrix (Day Type × 5 Periods)",
-    v3Title: "V3: Vehicle Collision Matrix",
-    v4Title: "V4: Hotspot Ranking & Diagnostics",
-    v4Subtitle: "Sorted by weighted priority score (min-max normalized 0–1) | Click a row to select",
-    weightsTitle: "Priority Weights:",
-    fatalCrash: "Fatal Crash",
-    hexLegend: "Crashes / Hex",
-    hsSevLegend: "Hotspot Severity",
-    metricVal: "Value",
-    liftLegend: "Lift = Hotspot share ÷ City share (Red = higher, Blue = lower)",
-    sig: "Sig.",
-    nonSig: "NS (faded)",
-    sigNote: q => `Poisson test + BH adj., q < ${q}`,
-    tableHeaders: ["Rank", "Hotspot", "Count", "D/I", "Stab.", "Priority Score (Stacked)"],
-    emptyTable: "No crashes fall inside hotspots under current filters. Relax filters or adjust DBSCAN parameters.",
-    filterPrefix: "Active Filters → ",
-    regionTag: "Region: V1 Brush",
-    regionInfo: n => `${n} crashes in region`,
-    paramInfo: (cnt, pct) => `→ ${cnt} hotspots, covering ${pct}% of crashes`
-  }
-};
-
-function t(key) { return (I18N[appState.lang] && I18N[appState.lang][key]) || key; }
-function tl(raw) { return appState.lang === "en" ? (DATA_LABEL_EN[raw] || raw) : raw; }
-function isEn() { return appState.lang === "en"; }
-function hsDisplayName(h) {
-  if (!isEn()) return h.name;
-  return `${h.id} (${tl(h.district)})`;
-}
-
-// =========================================================
 // 1. 全域常數與共享狀態（V1 ~ V4 共同讀寫）
 // =========================================================
 const DAYS = ["週一", "週二", "週三", "週四", "週五", "週六", "週日"];
 const HOURS = d3.range(0, 24);
 const VEHICLES = ["機車", "小客車", "大貨車/公車", "行人", "腳踏車", "其他"];
 
-let HOTSPOTS = [];
-let PARAMS = null;
-let rawById = new Map();
-const STABLE_MIN = 0.6;
-let trackOrigin = null;
+// 熱點由 hotspots_params.json 載入（Python DBSCAN，30 組參數，每組依件數排序 H1, H2, …）
+// 欄位：id, name, district, lon, lat, radius(經度), radius_m, n, a1, deaths, injuries, stability, members
+let HOTSPOTS = [];          // 目前參數下的熱點
+let PARAMS = null;          // 全部 30 組參數的熱點
+let rawById = new Map();    // 事故 id → 事故
+const STABLE_MIN = 0.6;     // 「穩定熱點」門檻
+let trackOrigin = null;     // 使用者選定的熱點（換參數時用來追蹤）
 let trackMsg = "";
-let trackState = null; // 儲存結構化追蹤資訊以便切換語言
-let DISTRICTS = null;
+let DISTRICTS = null;   // taipei_districts.geojson
 
+// V1 地圖尺寸與投影（載入資料後由 setupProjection 設定）
 const V1_W = 560, V1_H = 400, HEX_R = 5;
 let projection, geoPath;
-let v1Transform = d3.zoomIdentity;
-let v1BrushMode = false;
+let v1Transform = d3.zoomIdentity;   // 記住縮放狀態，重繪時不會跳回原點
+let v1BrushMode = false;             // true：在 V1 拖曳是框選；false：拖曳是平移
 
 const appState = {
-  lang: "zh",                // "zh" 或 "en"
-  hotspotId: "ALL",
-  metric: "count",
-  selectedTimeCell: null,
-  selectedVehiclePair: null,
+  hotspotId: "ALL",          // "ALL" 或熱點 id（"H1" … "H185"）
+  metric: "count",           // "count" 或 "severity"
+  selectedTimeCell: null,    // 一般模式 { d0, d1, h0, h1 }（星期與小時範圍）；差異模式 { coarse: true, weekend, period }；或 null
+  selectedVehiclePair: null, // { v1, v2 } 或 null
   deathWeight: 3,
   injuryWeight: 1,
-  paramKey: null,
-  region: null,
-  selectedCause: null,
-  rankWeights: { count: 1, sev: 1, vru: 1, eng: 1, stab: 1 },
-  stableOnly: false
+  paramKey: null,            // 目前 DBSCAN 參數，例如 "e50_m15"
+  region: null,              // V1 框選範圍（投影後的地圖座標）{ x0, y0, x1, y1 } 或 null
+  selectedCause: null,       // V4 肇因圖點選的肇因分組，或 null
+  rankWeights: { count: 1, sev: 1, vru: 1, eng: 1, stab: 1 },   // V4 加權排名的權重
+  stableOnly: false          // 只看穩定熱點
 };
 
 let rawData = [];
@@ -1308,6 +346,7 @@ let rawData = [];
 // =========================================================
 // 2. 資料載入入口
 // =========================================================
+// 注意：瀏覽器直接開 file:// 會擋 d3.json，請用 `python -m http.server` 開啟（見 README）
 async function init() {
   const [acc, params, geo] = await Promise.all([
     d3.json("accidents.json"),
@@ -1329,41 +368,10 @@ async function init() {
   applyHotspotSetting(PARAMS.default);
   populateHotspotSelect();
   bindUIEvents();
-  updateStaticUIText();
   updateAllViews();
 }
 
-function updateStaticUIText() {
-  d3.select("#lblHotspotSelect").text(t("hotspotSelect"));
-  d3.select("#lblMetricSelect").text(t("metricSelect"));
-  d3.select("#optCount").text(t("optCount"));
-  d3.select("#optSeverity").text(t("optSeverity"));
-  d3.select("#lblDeathWeight").text(t("deathWeight"));
-  d3.select("#resetFilterBtn").text(t("resetFilter"));
-  d3.select("#lblEps").text(t("eps"));
-  d3.select("#lblMinPts").text(t("minPts"));
-  d3.select("#lblStableOnly").text(t("stableOnly"));
-  d3.select("#v1-title").text(t("v1Title"));
-  d3.select("#v1-subtitle").text(t("v1Subtitle"));
-  d3.select("#brushModeBtn").text(v1BrushMode ? t("brushBtnActive") : t("brushBtn"));
-  d3.select("#clearRegionBtn").text(t("clearRegionBtn"));
-  d3.select("#v3-title").text(t("v3Title"));
-  d3.select("#v4-title").text(t("v4Title"));
-  d3.select("#v4-subtitle").text(t("v4Subtitle"));
-}
-
-function toggleLang() {
-  appState.lang = appState.lang === "zh" ? "en" : "zh";
-  d3.select("html").attr("lang", isEn() ? "en" : "zh-Hant");
-  updateStaticUIText();
-  setupWeightControls();
-  populateHotspotSelect();
-  d3.select("#hotspotSelect").property("value", appState.hotspotId);
-  updateParamInfo();
-  updateTrackMsg();
-  updateAllViews();
-}
-
+// 經緯度只投影一次，存成 px/py，之後重繪不用再算
 function setupProjection() {
   projection = d3.geoMercator().fitExtent([[10, 10], [V1_W - 10, V1_H - 10]], DISTRICTS);
   geoPath = d3.geoPath(projection);
@@ -1375,6 +383,9 @@ function setupProjection() {
 
 // =========================================================
 // T4：調整 DBSCAN 參數、追蹤熱點是否穩定
+// ---------------------------------------------------------
+// hotspots_params.json 預先算好 eps × minPts 共 30 組的熱點，滑桿切換時只換資料，不重算。
+// 選定熱點後換參數，會用「原熱點的成員事故」去找重疊最多的新熱點，告訴使用者它延續還是消失。
 // =========================================================
 function paramLabel() {
   const { eps, m } = currentParamKey();
@@ -1396,12 +407,7 @@ function setupParamSliders() {
   d3.select("#minPtsVal").text(m);
 }
 
-let lastCoveredCount = 0;
-function updateParamInfo() {
-  d3.select("#paramInfo").text(
-    I18N[appState.lang].paramInfo(HOTSPOTS.length, (100 * lastCoveredCount / rawData.length).toFixed(0)));
-}
-
+// 套用某組參數：換掉 HOTSPOTS，並重設每件事故的 hotspot_id
 function applyHotspotSetting(key) {
   const list = PARAMS.settings[key];
   const hsOf = new Map();
@@ -1409,31 +415,14 @@ function applyHotspotSetting(key) {
   rawData.forEach(d => { d.hotspot_id = hsOf.get(d.id) || null; });
   HOTSPOTS = list;
   appState.paramKey = key;
-  lastCoveredCount = hsOf.size;
   HOTSPOTS.forEach(h => {
     const p = projection([h.lon, h.lat]);
     const q = projection([h.lon + h.radius, h.lat]);
     h.px = p[0]; h.py = p[1];
-    h.pr = Math.max(Math.abs(q[0] - p[0]), 3);
+    h.pr = Math.max(Math.abs(q[0] - p[0]), 3);   // 半徑太小時至少 3px 才點得到
   });
-  updateParamInfo();
-}
-
-function updateTrackMsg() {
-  if (!trackState) { trackMsg = ""; return; }
-  const { origId, origName, origParam, origN, matchedId, matchedName, matchedN, bestK } = trackState;
-  const oName = isEn() ? origId : origName;
-  if (matchedId) {
-    const mName = isEn() ? matchedId : matchedName;
-    const pctKeep = Math.round(100 * bestK / origN);
-    trackMsg = isEn()
-      ? `Tracking ${oName} (${origParam}, ${origN}) → matched ${mName} (${matchedN}), retained ${bestK}/${origN} (${pctKeep}%)`
-      : `追蹤 ${oName}（${origParam}，${origN} 件）→ 目前對應 ${mName}（${matchedN} 件），原成員保留 ${bestK}/${origN} 件（${pctKeep}%）`;
-  } else {
-    trackMsg = isEn()
-      ? `Tracking ${oName} (${origParam}) → disappeared under ${paramLabel()}`
-      : `追蹤 ${oName}（${origParam}）→ 在 ${paramLabel()} 下消失，原成員都不屬於任何熱點`;
-  }
+  d3.select("#paramInfo").text(
+    `→ ${HOTSPOTS.length} 個熱點，涵蓋 ${(100 * hsOf.size / rawData.length).toFixed(0)}% 事故`);
 }
 
 function onParamChange() {
@@ -1443,6 +432,7 @@ function onParamChange() {
   if (key === appState.paramKey) return;
   applyHotspotSetting(key);
 
+  // 追蹤使用者原本選的熱點（以它最初的成員事故為準，不會一路漂移）
   if (trackOrigin) {
     const overlap = new Map();
     trackOrigin.members.forEach(id => {
@@ -1454,48 +444,41 @@ function onParamChange() {
     if (best) {
       const nh = HOTSPOTS.find(h => h.id === best);
       appState.hotspotId = best;
-      trackState = {
-        origId: trackOrigin.id, origName: trackOrigin.name, origParam: trackOrigin.param, origN: trackOrigin.n,
-        matchedId: best, matchedName: nh.name, matchedN: nh.n, bestK
-      };
+      trackMsg = `追蹤 ${trackOrigin.name}（${trackOrigin.param}，${trackOrigin.n} 件）→ 目前對應 ${nh.name}（${nh.n} 件），` +
+                 `原成員保留 ${bestK}/${trackOrigin.n} 件（${Math.round(100 * bestK / trackOrigin.n)}%）`;
     } else {
       appState.hotspotId = "ALL";
-      trackState = {
-        origId: trackOrigin.id, origName: trackOrigin.name, origParam: trackOrigin.param, origN: trackOrigin.n,
-        matchedId: null
-      };
+      trackMsg = `追蹤 ${trackOrigin.name}（${trackOrigin.param}）→ 在 ${paramLabel()} 下消失，原成員都不屬於任何熱點`;
     }
-    updateTrackMsg();
   }
   populateHotspotSelect();
   d3.select("#hotspotSelect").property("value", appState.hotspotId);
   updateAllViews();
 }
 
+// 所有「選取熱點」的入口（下拉選單、V1 點圈、V4 點列）都走這裡，才能記錄追蹤起點
 function selectHotspot(id) {
   appState.hotspotId = id;
   const h = HOTSPOTS.find(x => x.id === id);
-  trackOrigin = h ? { id: h.id, name: h.name, n: h.n, members: h.members, param: paramLabel() } : null;
-  trackState = null;
+  trackOrigin = h ? { name: h.name, n: h.n, members: h.members, param: paramLabel() } : null;
   trackMsg = "";
   d3.select("#hotspotSelect").property("value", id);
   updateAllViews();
 }
 
+// 「只看穩定熱點」時隱藏穩定度低的熱點（目前選定的熱點一律保留）
 function visibleHotspots() {
   if (!appState.stableOnly) return HOTSPOTS;
   return HOTSPOTS.filter(h => h.stability >= STABLE_MIN || h.id === appState.hotspotId);
 }
 
+
 function populateHotspotSelect() {
   const sel = d3.select("#hotspotSelect");
   sel.selectAll("option").remove();
-  sel.append("option").attr("value", "ALL").text(t("allCityOption"));
+  sel.append("option").attr("value", "ALL").text("全市基準（一般模式）");
   HOTSPOTS.forEach(h => {
-    const label = isEn()
-      ? `${h.id} (${tl(h.district)}, ${h.n})`
-      : `${h.name}（${h.district}，${h.n} 件）`;
-    sel.append("option").attr("value", h.id).text(label);
+    sel.append("option").attr("value", h.id).text(`${h.name}（${h.district}，${h.n} 件）`);
   });
 }
 
@@ -1504,20 +487,21 @@ function getWeight(d) {
   return d.deaths * appState.deathWeight + d.injuries * appState.injuryWeight;
 }
 
+// ---------- 時段定義：V2 差異模式改用較粗的時段（7×24 共 168 格太細，熱點件數攤下去幾乎都是雜訊）
 const PERIODS = [
-  { name: "深夜", range: "0–5時", rangeEn: "0–5h", from: 0, to: 5 },
-  { name: "早尖峰", range: "6–9時", rangeEn: "6–9h", from: 6, to: 9 },
-  { name: "日間", range: "10–15時", rangeEn: "10–15h", from: 10, to: 15 },
-  { name: "晚尖峰", range: "16–19時", rangeEn: "16–19h", from: 16, to: 19 },
-  { name: "夜間", range: "20–23時", rangeEn: "20–23h", from: 20, to: 23 }
+  { name: "深夜", range: "0–5時", from: 0, to: 5 },
+  { name: "早尖峰", range: "6–9時", from: 6, to: 9 },
+  { name: "日間", range: "10–15時", from: 10, to: 15 },
+  { name: "晚尖峰", range: "16–19時", from: 16, to: 19 },
+  { name: "夜間", range: "20–23時", from: 20, to: 23 }
 ];
 const DAYTYPES = ["平日", "假日"];
-let CAUSES = [];
+let CAUSES = [];   // 肇因分組，依全市件數排序（init 時產生）
 
 function periodOf(hour) { return PERIODS.findIndex(p => hour >= p.from && hour <= p.to); }
 function dayTypeOf(day) { return day >= 5 ? 1 : 0; }
-function periodRange(p) { return isEn() ? p.rangeEn : p.range; }
 
+// 時段篩選：一般模式選的是「星期 × 小時」，差異模式選的是「平日/假日 × 時段」
 function matchTime(d) {
   const s = appState.selectedTimeCell;
   if (!s) return true;
@@ -1525,6 +509,8 @@ function matchTime(d) {
   return d.day >= s.d0 && d.day <= s.d1 && d.hour >= s.h0 && d.hour <= s.h1;
 }
 
+// V3 矩陣有方向性（列＝主要當事者、欄＝次要當事者），篩選也要一致
+// selectedVehiclePair 兩種形式：{ v1, v2 } 指定一格；{ involve } 點軸標籤＝任一方是該車種
 function matchVehicle(d) {
   const p = appState.selectedVehiclePair;
   if (!p) return true;
@@ -1532,6 +518,7 @@ function matchVehicle(d) {
   return d.v1 === p.v1 && d.v2 === p.v2;
 }
 
+// V3 格子是否在目前的車種篩選內（用來畫選取框）
 function v3CellSelected(v1, v2) {
   const p = appState.selectedVehiclePair;
   if (!p) return false;
@@ -1542,20 +529,19 @@ function v3CellSelected(v1, v2) {
 function vehicleFilterLabel() {
   const p = appState.selectedVehiclePair;
   if (!p) return "";
-  if (p.involve) return isEn() ? `Involving ${tl(p.involve)}` : `涉及${p.involve}`;
-  return `${tl(p.v1)} × ${tl(p.v2)}`;
+  return p.involve ? `涉及${p.involve}` : `${p.v1} × ${p.v2}`;
 }
 
+// V3 座標軸：點列或欄的標籤＝篩選「涉及該車種」的所有事故（主要或次要當事者皆算）
 function drawV3Axes(g, x, y, innerH) {
   const inv = appState.selectedVehiclePair && appState.selectedVehiclePair.involve;
   const style = sel => sel
     .style("cursor", "pointer")
     .attr("font-weight", v => v === inv ? "bold" : "normal")
     .attr("fill", v => v === inv ? "#2563eb" : "#374151")
-    .text(v => tl(v))
-    .on("mousemove", v => showTooltip(d3.event, isEn()
-      ? `<b>Involving ${tl(v)}</b><br>Click to filter all crashes where primary or secondary party is "${tl(v)}"` + (v === inv ? "<br>(Click again to clear)" : "")
-      : `<b>涉及${v}</b><br>點擊可篩選主要或次要當事者為「${v}」的所有事故` + (v === inv ? "<br>（再點一次取消）" : "")))
+    .on("mousemove", v => showTooltip(d3.event,
+      `<b>涉及${v}</b><br>點擊可篩選主要或次要當事者為「${v}」的所有事故` +
+      (v === inv ? "<br>（再點一次取消）" : "")))
     .on("mouseleave", hideTooltip)
     .on("click", v => {
       appState.selectedVehiclePair = v === inv ? null : { involve: v };
@@ -1573,15 +559,19 @@ function drawV3Axes(g, x, y, innerH) {
     .selectAll("text").call(style);
 }
 
+// V1 框選：事故的投影座標落在框內
 function matchRegion(d) {
   const r = appState.region;
   return !r || (d.px >= r.x0 && d.px <= r.x1 && d.py >= r.y0 && d.py <= r.y1);
 }
 
+// V4 肇因圖點選
 function matchCause(d) {
   return !appState.selectedCause || d.cause_group === appState.selectedCause;
 }
 
+// 套用所有視圖的篩選（不鎖 hotspot，方便 V1 / V4 比較所有熱點）。
+// exclude：不套用某個視圖自己的篩選，例如 V1 框選後，V1 仍顯示全市密度與框，其他視圖只看框內。
 function getCrossFilteredData(exclude) {
   return rawData.filter(d =>
     (exclude === "time" || matchTime(d)) &&
@@ -1592,10 +582,15 @@ function getCrossFilteredData(exclude) {
 
 // =========================================================
 // 差異分析元件：Lift + 顯著性檢定（V2 / V3 / V4 肇因共用）
+// ---------------------------------------------------------
+// 熱點件數少（中位數 23 件），單看 lift 會被隨機波動誤導：一格只有 1 件也可能 lift > 5。
+// 作法：每一格的期望件數 = 熱點件數 × 全市占比，用 Poisson 檢定觀察件數是否偏離期望，
+// 再用 Benjamini–Hochberg 校正多重比較（一次看很多格，光靠運氣也會有幾格 p < 0.05）。
 // =========================================================
-const SIG_Q = 0.1;
-const LIFT_MIN = 0.25, LIFT_MAX = 4;
+const SIG_Q = 0.1;                    // BH 校正後 q < 0.1 視為顯著
+const LIFT_MIN = 0.25, LIFT_MAX = 4;  // 色階範圍（對數，1 = 全市平均）
 
+// P(X <= k)，X ~ Poisson(lambda)
 function poissonCdf(k, lambda) {
   if (k < 0) return 0;
   let term = Math.exp(-lambda), sum = term;
@@ -1603,13 +598,15 @@ function poissonCdf(k, lambda) {
   return Math.min(1, sum);
 }
 
+// 雙尾 p 值：觀察件數 k 比期望 lambda 偏高或偏低
 function poissonTwoSided(k, lambda) {
   if (lambda <= 0) return 1;
-  const lower = poissonCdf(k, lambda);
-  const upper = 1 - poissonCdf(k - 1, lambda);
+  const lower = poissonCdf(k, lambda);         // P(X <= k)
+  const upper = 1 - poissonCdf(k - 1, lambda); // P(X >= k)
   return Math.min(1, 2 * Math.min(lower, upper));
 }
 
+// Benjamini–Hochberg：p 值陣列 → q 值陣列（順序不變）
 function bhAdjust(ps) {
   const m = ps.length;
   const order = ps.map((p, i) => i).sort((a, b) => ps[a] - ps[b]);
@@ -1623,6 +620,8 @@ function bhAdjust(ps) {
   return q;
 }
 
+// keys：所有格子；keyOf(d)：事故落在哪一格；pool：已套用其他視圖篩選的資料
+// 回傳每格的 k（熱點件數）、b（全市件數）、e（期望件數）、lift、p、q、sig
 function computeDiff(keys, keyOf, pool) {
   const base = new Map(keys.map(k => [k, 0]));
   const sub = new Map(keys.map(k => [k, 0]));
@@ -1644,11 +643,13 @@ function computeDiff(keys, keyOf, pool) {
   return { cells, n, N };
 }
 
+// 紅＝高於全市、藍＝低於全市（對數色階，2× 與 0.5× 對稱）
 const liftColor = d3.scaleDivergingLog(t => d3.interpolateRdBu(1 - t))
   .domain([LIFT_MIN, 1, LIFT_MAX]).clamp(true);
 
+// 顯著的格子用完整顏色；不顯著的淡化，避免把隨機波動當成特徵
 function liftFill(c) {
-  if (c.e <= 0 || (c.k === 0 && !c.sig)) return "#f3f4f6";
+  if (c.e <= 0 || (c.k === 0 && !c.sig)) return "#f3f4f6";   // 0 件又不顯著：沒有可說的差異
   const col = liftColor(Math.max(c.lift, LIFT_MIN));
   return c.sig ? col : d3.interpolateRgb(col, "#f3f4f6")(0.75);
 }
@@ -1661,13 +662,6 @@ function pct(a, b) { return b > 0 ? (100 * a / b).toFixed(1) + "%" : "–"; }
 function fmtQ(q) { return q < 0.001 ? "< 0.001" : q.toFixed(3); }
 
 function diffTooltip(title, c, n, N) {
-  if (isEn()) {
-    return `<b>${title}</b><br>
-      Hotspot: ${c.k} (${pct(c.k, n)})<br>
-      Citywide: ${c.b} (${pct(c.b, N)}) → Exp. ${c.e.toFixed(1)}<br>
-      Lift: <b>${c.e > 0 ? c.lift.toFixed(2) + "×" : "–"}</b><br>
-      ${c.sig ? "<b style='color:#fca5a5;'>Statistically Significant</b>" : "Not significant"}, q = ${fmtQ(c.q)}`;
-  }
   return `<b>${title}</b><br>
     此熱點：${c.k} 件（占 ${pct(c.k, n)}）<br>
     全市：${c.b} 件（占 ${pct(c.b, N)}）→ 期望 ${c.e.toFixed(1)} 件<br>
@@ -1675,8 +669,9 @@ function diffTooltip(title, c, n, N) {
     ${c.sig ? "<b style='color:#fca5a5;'>統計顯著</b>" : "不顯著（可能只是隨機波動）"}，q = ${fmtQ(c.q)}`;
 }
 
+// Lift 圖例（對數刻度）＋ 顯著／不顯著圖例
 function drawLiftLegend(svg, xPos, yPos, width) {
-  const gw = width * 0.56;
+  const gw = width * 0.58;
   const pos = v => gw * Math.log(v / LIFT_MIN) / Math.log(LIFT_MAX / LIFT_MIN);
   const gradId = "lift-grad-" + Math.random().toString(36).slice(2, 8);
   const grad = svg.append("defs").append("linearGradient").attr("id", gradId);
@@ -1685,7 +680,8 @@ function drawLiftLegend(svg, xPos, yPos, width) {
     .attr("stop-color", t => liftColor(LIFT_MIN * Math.pow(LIFT_MAX / LIFT_MIN, t)));
 
   const lg = svg.append("g").attr("transform", `translate(${xPos}, ${yPos - 10})`);
-  lg.append("text").attr("x", 0).attr("y", -4).attr("font-size", "11px").text(t("liftLegend"));
+  lg.append("text").attr("x", 0).attr("y", -4).attr("font-size", "11px")
+    .text("Lift＝熱點占比 ÷ 全市占比（紅＝偏高、藍＝偏低）");
   lg.append("rect").attr("width", gw).attr("height", 8).style("fill", `url(#${gradId})`);
   [0.25, 0.5, 1, 2, 4].forEach(v => {
     lg.append("line").attr("x1", pos(v)).attr("x2", pos(v)).attr("y1", 8).attr("y2", 11).attr("stroke", "#6b7280");
@@ -1695,17 +691,18 @@ function drawLiftLegend(svg, xPos, yPos, width) {
   const sx = gw + 22;
   lg.append("rect").attr("x", sx).attr("y", -2).attr("width", 14).attr("height", 12)
     .attr("fill", liftColor(2.5)).attr("stroke", "#111827").attr("stroke-width", 2);
-  lg.append("text").attr("x", sx + 19).attr("y", 8).attr("font-size", "11px").text(t("sig"));
+  lg.append("text").attr("x", sx + 19).attr("y", 8).attr("font-size", "11px").text("顯著");
   lg.append("rect").attr("x", sx + 54).attr("y", -2).attr("width", 14).attr("height", 12)
     .attr("fill", d3.interpolateRgb(liftColor(2.5), "#f3f4f6")(0.75)).attr("stroke", "#d1d5db");
-  lg.append("text").attr("x", sx + 73).attr("y", 8).attr("font-size", "11px").text(t("nonSig"));
+  lg.append("text").attr("x", sx + 73).attr("y", 8).attr("font-size", "11px").text("不顯著（淡化）");
   lg.append("text").attr("x", sx).attr("y", 22).attr("font-size", "10px").attr("fill", "#6b7280")
-    .text(I18N[appState.lang].sigNote(SIG_Q));
+    .text(`Poisson 檢定 + BH 校正，q < ${SIG_Q}`);
 }
 
 // =========================================================
-// 3. V1：事故空間分布與熱點地圖
+// 3. V1：事故空間分布與熱點地圖（左上 1）
 // =========================================================
+// 六角形分箱（移植自 d3-hexbin 的演算法，避免多載一個外掛檔）
 function hexbin(points, r) {
   const dx = r * 2 * Math.sin(Math.PI / 3), dy = r * 1.5;
   const bins = new Map();
@@ -1745,6 +742,7 @@ function hexPath(r) {
   }).join("L") + "Z";
 }
 
+// 點與文字維持固定螢幕大小：縮放 k 倍時，把大小除以 k 抵銷回來
 function applyV1ZoomSizes(mapG, k) {
   mapG.selectAll("[data-r]").attr("r", function() { return +this.getAttribute("data-r") / k; });
   mapG.selectAll("[data-fs]").attr("font-size", function() { return (+this.getAttribute("data-fs") / k) + "px"; });
@@ -1766,6 +764,7 @@ function renderV1() {
 
   const mapG = svg.append("g").attr("transform", v1Transform);
 
+  // --- 行政區底圖
   mapG.append("g").selectAll("path")
     .data(DISTRICTS.features)
     .enter().append("path")
@@ -1775,6 +774,7 @@ function renderV1() {
     .attr("stroke-width", 1)
     .attr("vector-effect", "non-scaling-stroke");
 
+  // --- 事故密度（六角格，避免兩萬多個點重疊）
   const bins = hexbin(filtered, HEX_R);
   const maxBin = d3.max(bins, b => b.length) || 1;
   const densColor = d3.scaleSequentialSqrt(t => d3.interpolateGreys(0.12 + 0.78 * t)).domain([0, maxBin]);
@@ -1787,13 +787,11 @@ function renderV1() {
     .attr("fill", b => densColor(b.length))
     .attr("fill-opacity", selected === "ALL" ? 0.9 : 0.4)
     .on("mousemove", b => {
-      const deaths = d3.sum(b, d => d.deaths), inj = d3.sum(b, d => d.injuries);
-      showTooltip(d3.event, isEn()
-        ? `Crashes in hex: <b>${b.length}</b><br>Deaths ${deaths} / Injuries ${inj}`
-        : `此格事故：<b>${b.length}</b> 件<br>死亡 ${deaths}／受傷 ${inj}`);
+      showTooltip(d3.event, `此格事故：<b>${b.length}</b> 件<br>死亡 ${d3.sum(b, d => d.deaths)}／受傷 ${d3.sum(b, d => d.injuries)}`);
     })
     .on("mouseleave", hideTooltip);
 
+  // --- 行政區名稱
   mapG.append("g").selectAll("text")
     .data(DISTRICTS.features)
     .enter().append("text")
@@ -1803,8 +801,9 @@ function renderV1() {
     .attr("data-fs", 10)
     .attr("fill", "#64748b")
     .attr("pointer-events", "none")
-    .text(f => tl(f.properties.district));
+    .text(f => f.properties.district);
 
+  // --- 各熱點在目前篩選下的統計
   const hsStats = {};
   HOTSPOTS.forEach(h => hsStats[h.id] = { count: 0, deaths: 0, injuries: 0, sev: 0 });
   filtered.forEach(d => {
@@ -1819,6 +818,7 @@ function renderV1() {
   const maxSev = d3.max(HOTSPOTS, h => hsStats[h.id].sev) || 1;
   const hsColor = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxSev]);
 
+  // --- 選定熱點時，畫出它的個別事故點
   if (selected !== "ALL") {
     mapG.append("g").selectAll("circle")
       .data(filtered.filter(d => d.hotspot_id === selected))
@@ -1829,6 +829,7 @@ function renderV1() {
       .attr("pointer-events", "none");
   }
 
+  // --- DBSCAN 熱點圈
   mapG.append("g").selectAll("circle")
     .data(visibleHotspots())
     .enter().append("circle")
@@ -1843,14 +844,7 @@ function renderV1() {
     .attr("vector-effect", "non-scaling-stroke")
     .on("mousemove", d => {
       const s = hsStats[d.id];
-      showTooltip(d3.event, isEn() ? `
-        <b>${hsDisplayName(d)}</b><br>
-        Filtered crashes: ${s.count} (total ${d.n})<br>
-        Deaths: ${s.deaths} / Injuries: ${s.injuries}<br>
-        Weighted severity: <b>${s.sev}</b><br>
-        Stability: ${(d.stability * 100).toFixed(0)}%<br>
-        <span style="color:#93c5fd;">Click to toggle V2/V3 Lift mode</span>
-      ` : `
+      showTooltip(d3.event, `
         <b>${d.name}</b>（${d.district}）<br>
         符合篩選件數：${s.count} 件（全年 ${d.n} 件）<br>
         死亡：${s.deaths} / 受傷：${s.injuries}<br>
@@ -1864,6 +858,7 @@ function renderV1() {
       selectHotspot(appState.hotspotId === d.id ? "ALL" : d.id);
     });
 
+  // --- 死亡事故（C-b：少但致命）
   mapG.append("g").selectAll("circle")
     .data(filtered.filter(d => d.deaths > 0))
     .enter().append("circle")
@@ -1875,6 +870,7 @@ function renderV1() {
     .attr("vector-effect", "non-scaling-stroke")
     .attr("pointer-events", "none");
 
+  // --- 框選範圍
   if (appState.region) {
     const r = appState.region;
     mapG.append("rect")
@@ -1886,6 +882,7 @@ function renderV1() {
       .attr("pointer-events", "none");
   }
 
+  // --- 熱點標籤：只標件數前 10 名與目前選定的熱點，避免擠在一起
   const labeled = visibleHotspots().filter((h, i) => i < 10 || h.id === selected);
   mapG.append("g").selectAll("text")
     .data(labeled)
@@ -1903,6 +900,7 @@ function renderV1() {
     .attr("pointer-events", "none")
     .text(d => d.id);
 
+  // --- 縮放（保留上次的縮放狀態）
   const zoom = d3.zoom()
     .scaleExtent([1, 16])
     .on("zoom", () => {
@@ -1911,6 +909,7 @@ function renderV1() {
       applyV1ZoomSizes(mapG, v1Transform.k);
     });
   if (v1BrushMode) {
+    // 框選模式：關掉拖曳平移，改成畫框（框的螢幕座標換回地圖座標，縮放後仍對得上）
     svg.on(".zoom", null);
     applyV1ZoomSizes(mapG, v1Transform.k);
     const brush = d3.brush()
@@ -1928,15 +927,16 @@ function renderV1() {
     svg.call(zoom).call(zoom.transform, v1Transform);
   }
 
-  drawHorizontalLegend(svg, 14, height - 14, 150, densColor, [0, maxBin], t("hexLegend"));
-  drawHorizontalLegend(svg, width - 164, height - 14, 150, hsColor, [0, maxSev], t("hsSevLegend"));
+  // --- 圖例（不跟著縮放）
+  drawHorizontalLegend(svg, 14, height - 14, 150, densColor, [0, maxBin], "每格事故件數");
+  drawHorizontalLegend(svg, width - 164, height - 14, 150, hsColor, [0, maxSev], "熱點嚴重度");
   const lg = svg.append("g").attr("transform", "translate(18, 18)");
   lg.append("circle").attr("r", 3.5).attr("fill", "#dc2626").attr("stroke", "#fff");
-  lg.append("text").attr("x", 9).attr("y", 4).attr("font-size", "11px").text(t("fatalCrash"));
+  lg.append("text").attr("x", 9).attr("y", 4).attr("font-size", "11px").text("死亡事故");
 }
 
 // =========================================================
-// 4. V2：7×24 時段熱度矩陣
+// 4. V2：7×24 時段熱度矩陣（右上 2）
 // =========================================================
 function computeV2Matrix() {
   const baseMap = new Map();
@@ -1946,10 +946,12 @@ function computeV2Matrix() {
 
   rawData.forEach(d => {
     if (!matchVehicle(d) || !matchRegion(d) || !matchCause(d)) return;
+
     const w = getWeight(d);
     const key = `${d.day}-${d.hour}`;
     baseMap.set(key, (baseMap.get(key) || 0) + w);
     baseTotal += w;
+
     if (appState.hotspotId === "ALL" || d.hotspot_id === appState.hotspotId) {
       subMap.set(key, (subMap.get(key) || 0) + w);
       subTotal += w;
@@ -1973,13 +975,15 @@ function computeV2Matrix() {
 
 function renderV2() {
   if (appState.hotspotId !== "ALL") { renderV2Diff(); return; }
-  d3.select("#v2-title").text(t("v2Title"));
+  d3.select("#v2-title").text("V2: 7×24 時段事故熱度矩陣");
   const cells = computeV2Matrix();
+  const isDiffMode = false;   // 差異模式由 renderV2Diff 處理
 
-  const metricLabel = appState.metric === "count" ? (isEn() ? "Count" : "件數") : (isEn() ? "Severity" : "嚴重度");
-  d3.select("#v2-subtitle").text(isEn()
-    ? `Normal Mode: Citywide distribution (${metricLabel}) | Click a cell or drag to brush`
-    : `一般模式：全市分布（${metricLabel}）`);
+  d3.select("#v2-subtitle").text(
+    isDiffMode
+      ? `差異模式 (Lift)：${appState.hotspotId} 相對全市基準（>1 紅＝高於平均，<1 藍＝低於平均）`
+      : `一般模式：全市分布（${appState.metric === "count" ? "件數" : "嚴重度"}）`
+  );
 
   const width = 560, height = 310;
   const margin = { top: 15, right: 20, bottom: 60, left: 45 };
@@ -1996,7 +1000,9 @@ function renderV2() {
   const y = d3.scaleBand().domain(d3.range(7)).range([0, innerH]).padding(0.05);
 
   const maxVal = d3.max(cells, d => d.value) || 1;
-  const colorScale = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
+  const colorScale = isDiffMode
+    ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
+    : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
 
   const tc = appState.selectedTimeCell;
   const inSel = d => tc && !tc.coarse && d.day >= tc.d0 && d.day <= tc.d1 && d.hour >= tc.h0 && d.hour <= tc.h1;
@@ -2009,8 +1015,9 @@ function renderV2() {
     .attr("y", d => y(d.day))
     .attr("width", x.bandwidth())
     .attr("height", y.bandwidth())
-    .attr("fill", d => d.value === 0 ? "#f3f4f6" : colorScale(d.value));
+    .attr("fill", d => d.value === 0 ? "#f3f4f6" : (isDiffMode ? colorScale(d.lift) : colorScale(d.value)));
 
+  // 目前選取範圍的外框
   if (tc && !tc.coarse) {
     g.append("rect")
       .attr("x", x(tc.h0)).attr("y", y(tc.d0))
@@ -2020,6 +1027,7 @@ function renderV2() {
       .attr("pointer-events", "none");
   }
 
+  // 刷選：拖曳選「連續幾天 × 連續幾小時」；單點＝選一格，再點同一格取消
   const cellAt = (px, py) => ({
     hour: Math.max(0, Math.min(23, Math.floor(px / (innerW / 24)))),
     day: Math.max(0, Math.min(6, Math.floor(py / (innerH / 7))))
@@ -2028,7 +1036,7 @@ function renderV2() {
   const brush = d3.brush()
     .extent([[0, 0], [innerW, innerH]])
     .on("end", function() {
-      if (!d3.event.sourceEvent) return;
+      if (!d3.event.sourceEvent) return;   // 程式清除選框時不處理
       const sel = d3.event.selection;
       if (sel) {
         const p = cellAt(sel[0][0], sel[0][1]);
@@ -2044,20 +1052,19 @@ function renderV2() {
   g.append("g").attr("class", "v2-brush").call(brush)
     .on("mousemove.tip", function() {
       const c = cellMap.get((p => `${p.day}-${p.hour}`)(cellAt(...d3.mouse(this))));
-      showTooltip(d3.event, isEn()
-        ? `<b>${tl(DAYS[c.day])} ${c.hour}:00–${c.hour + 1}:00</b><br>Value: ${c.value}<br><span style="color:#93c5fd;">Click to select; drag to brush range</span>`
-        : `<b>${DAYS[c.day]} ${c.hour}:00–${c.hour + 1}:00</b><br>數值：${c.value}<br><span style="color:#93c5fd;">點擊選一格；拖曳可選連續的星期 × 時段</span>`);
+      showTooltip(d3.event, `<b>${DAYS[c.day]} ${c.hour}:00–${c.hour + 1}:00</b><br>
+        數值：${c.value}<br><span style="color:#93c5fd;">點擊選一格；拖曳可選連續的星期 × 時段</span>`);
     })
     .on("mouseleave.tip", hideTooltip);
 
   g.append("g").attr("transform", `translate(0,${innerH})`).call(d3.axisBottom(x).tickFormat(h => `${h}`));
-  g.append("g").call(d3.axisLeft(y).tickFormat(i => tl(DAYS[i])));
+  g.append("g").call(d3.axisLeft(y).tickFormat(i => DAYS[i]));
 
-  drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, [0, maxVal], t("metricVal"));
+  drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, isDiffMode ? [0, 1.0, 2.5] : [0, maxVal], isDiffMode ? "Lift 差異倍率（1.0 = 全市平均）" : "數值大小");
 }
 
 // =========================================================
-// 5. V3：車種碰撞組合矩陣
+// 5. V3：車種碰撞組合矩陣（左下 3）
 // =========================================================
 function computeV3Matrix() {
   const baseMap = new Map();
@@ -2067,10 +1074,12 @@ function computeV3Matrix() {
 
   rawData.forEach(d => {
     if (!matchTime(d) || !matchRegion(d) || !matchCause(d)) return;
+
     const w = getWeight(d);
     const key = `${d.v1}|${d.v2}`;
     baseMap.set(key, (baseMap.get(key) || 0) + w);
     baseTotal += w;
+
     if (appState.hotspotId === "ALL" || d.hotspot_id === appState.hotspotId) {
       subMap.set(key, (subMap.get(key) || 0) + w);
       subTotal += w;
@@ -2095,14 +1104,16 @@ function computeV3Matrix() {
 function renderV3() {
   if (appState.hotspotId !== "ALL") { renderV3Diff(); return; }
   const cells = computeV3Matrix();
-  const metricLabel = appState.metric === "count" ? (isEn() ? "Count" : "件數") : (isEn() ? "Severity" : "嚴重度");
+  const isDiffMode = false;   // 差異模式由 renderV3Diff 處理
 
-  d3.select("#v3-subtitle").text(isEn()
-    ? `Normal Mode: Citywide (${metricLabel}) | Click cell = pair, click axis label = involving that vehicle`
-    : `一般模式：全市碰撞分布（${metricLabel}）｜點格子＝該組合，點軸標籤＝涉及該車種的所有事故`);
+  d3.select("#v3-subtitle").text(
+    isDiffMode
+      ? `差異模式 (Lift)：${appState.hotspotId} 相對全市基準`
+      : `一般模式：全市碰撞分布（${appState.metric === "count" ? "件數" : "嚴重度"}）｜點格子＝該組合，點軸標籤＝涉及該車種的所有事故`
+  );
 
   const width = 520, height = 330;
-  const margin = { top: 15, right: 20, bottom: 75, left: 96 };
+  const margin = { top: 15, right: 20, bottom: 75, left: 90 };
   const innerW = width - margin.left - margin.right;
   const innerH = height - margin.top - margin.bottom;
 
@@ -2116,7 +1127,9 @@ function renderV3() {
   const y = d3.scaleBand().domain(VEHICLES).range([0, innerH]).padding(0.06);
 
   const maxVal = d3.max(cells, d => d.value) || 1;
-  const colorScale = d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
+  const colorScale = isDiffMode
+    ? d3.scaleDiverging(d3.interpolateRdBu).domain([2.5, 1.0, 0])
+    : d3.scaleSequential(d3.interpolateYlOrRd).domain([0, maxVal]);
 
   g.selectAll("rect.cell")
     .data(cells)
@@ -2127,11 +1140,13 @@ function renderV3() {
     .attr("y", d => y(d.v1))
     .attr("width", x.bandwidth())
     .attr("height", y.bandwidth())
-    .attr("fill", d => d.value === 0 ? "#f3f4f6" : colorScale(d.value))
+    .attr("fill", d => d.value === 0 ? "#f3f4f6" : (isDiffMode ? colorScale(d.lift) : colorScale(d.value)))
     .on("mousemove", d => {
-      showTooltip(d3.event, isEn()
-        ? `<b>${tl(d.v1)} × ${tl(d.v2)}</b><br>Value: ${d.value}<br>Click to filter this collision pair`
-        : `<b>${d.v1} × ${d.v2}</b><br>數值：${d.value}<br>點擊可篩選此碰撞組合`);
+      showTooltip(d3.event, `
+        <b>${d.v1} × ${d.v2}</b><br>
+        數值：${d.value}<br>
+        ${isDiffMode ? `全市基準：${d.baseValue}<br>Lift 差異分數：<b>${d.lift.toFixed(2)}x</b>` : "點擊可篩選此碰撞組合"}
+      `);
     })
     .on("mouseleave", hideTooltip)
     .on("click", d => {
@@ -2142,16 +1157,17 @@ function renderV3() {
     });
 
   drawV3Axes(g, x, y, innerH);
-  drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, [0, maxVal], t("metricVal"));
+
+  drawHorizontalLegend(svg, margin.left, height - 20, innerW, colorScale, isDiffMode ? [0, 1.0, 2.5] : [0, maxVal], isDiffMode ? "Lift 差異倍率（1.0 = 全市平均）" : "數值大小");
 }
 
 // =========================================================
-// 5b. 差異模式：V2、V3、V4 肇因
+// 5b. 差異模式：V2（平日/假日 × 5 時段）、V3（碰撞組合）、V4 肇因
 // =========================================================
 function renderV2Diff() {
   const id = appState.hotspotId;
   const width = 560, height = 310;
-  const margin = { top: 15, right: 20, bottom: 62, left: 60 };
+  const margin = { top: 15, right: 20, bottom: 62, left: 45 };
   const innerW = width - margin.left - margin.right;
   const innerH = height - margin.top - margin.bottom;
 
@@ -2164,10 +1180,9 @@ function renderV2Diff() {
   const { cells, n, N } = computeDiff(keys, d => `${dayTypeOf(d.day)}-${periodOf(d.hour)}`, rawData.filter(d => matchVehicle(d) && matchCause(d)));
   cells.forEach(c => { const [t, p] = c.key.split("-").map(Number); c.t = t; c.p = p; });
 
-  d3.select("#v2-title").text(t("v2TitleDiff"));
-  d3.select("#v2-subtitle").text(isEn()
-    ? `Lift Mode: ${id} (${n}) share ÷ city share | Count-based, bold border = significant`
-    : `差異模式：${id}（${n} 件）各時段占比 ÷ 全市占比｜以件數計算，粗框＝統計顯著`);
+  d3.select("#v2-title").text("V2: 時段差異矩陣（平日/假日 × 5 時段）");
+  d3.select("#v2-subtitle").text(
+    `差異模式：${id}（${n} 件）各時段占比 ÷ 全市占比｜以件數計算，粗框＝統計顯著`);
 
   const x = d3.scaleBand().domain(d3.range(PERIODS.length)).range([0, innerW]).padding(0.05);
   const y = d3.scaleBand().domain(d3.range(DAYTYPES.length)).range([0, innerH]).padding(0.05);
@@ -2178,8 +1193,8 @@ function renderV2Diff() {
     .attr("transform", c => `translate(${x(c.p)},${y(c.t)})`)
     .style("cursor", "pointer")
     .on("mousemove", c => showTooltip(d3.event,
-      diffTooltip(`${tl(DAYTYPES[c.t])} ${tl(PERIODS[c.p].name)} (${periodRange(PERIODS[c.p])})`, c, n, N) +
-      (isEn() ? "<br><span style='color:#93c5fd;'>Click to filter this period</span>" : "<br><span style='color:#93c5fd;'>點擊可篩選此時段</span>")))
+      diffTooltip(`${DAYTYPES[c.t]} ${PERIODS[c.p].name}（${PERIODS[c.p].range}）`, c, n, N) +
+      "<br><span style='color:#93c5fd;'>點擊可篩選此時段</span>"))
     .on("mouseleave", hideTooltip)
     .on("click", c => {
       appState.selectedTimeCell = isSel(c) ? null : { coarse: true, weekend: c.t, period: c.p };
@@ -2202,11 +1217,11 @@ function renderV2Diff() {
     .attr("text-anchor", "middle").attr("font-size", "11px")
     .attr("fill", liftTextColor)
     .attr("pointer-events", "none")
-    .text(c => isEn() ? `${c.k} / exp ${c.e.toFixed(1)}` : `${c.k} 件／期望 ${c.e.toFixed(1)}`);
+    .text(c => `${c.k} 件／期望 ${c.e.toFixed(1)}`);
 
   g.append("g").attr("transform", `translate(0,${innerH})`)
-    .call(d3.axisBottom(x).tickFormat(i => `${tl(PERIODS[i].name)} ${periodRange(PERIODS[i])}`));
-  g.append("g").call(d3.axisLeft(y).tickFormat(i => tl(DAYTYPES[i])));
+    .call(d3.axisBottom(x).tickFormat(i => `${PERIODS[i].name} ${PERIODS[i].range}`));
+  g.append("g").call(d3.axisLeft(y).tickFormat(i => DAYTYPES[i]));
 
   drawLiftLegend(svg, margin.left, height - 14, innerW);
 }
@@ -2214,7 +1229,7 @@ function renderV2Diff() {
 function renderV3Diff() {
   const id = appState.hotspotId;
   const width = 520, height = 330;
-  const margin = { top: 15, right: 20, bottom: 75, left: 96 };
+  const margin = { top: 15, right: 20, bottom: 75, left: 90 };
   const innerW = width - margin.left - margin.right;
   const innerH = height - margin.top - margin.bottom;
 
@@ -2227,9 +1242,8 @@ function renderV3Diff() {
   const { cells, n, N } = computeDiff(keys, d => `${d.v1}|${d.v2}`, rawData.filter(d => matchTime(d) && matchCause(d)));
   cells.forEach(c => { const [v1, v2] = c.key.split("|"); c.v1 = v1; c.v2 = v2; });
 
-  d3.select("#v3-subtitle").text(isEn()
-    ? `Lift Mode: ${id} (${n}) share ÷ city share | Bold border = sig. | Click axis label = involving`
-    : `差異模式：${id}（${n} 件）各碰撞組合占比 ÷ 全市占比｜粗框＝統計顯著｜點軸標籤＝涉及該車種`);
+  d3.select("#v3-subtitle").text(
+    `差異模式：${id}（${n} 件）各碰撞組合占比 ÷ 全市占比｜粗框＝統計顯著｜點軸標籤＝涉及該車種`);
 
   const x = d3.scaleBand().domain(VEHICLES).range([0, innerW]).padding(0.06);
   const y = d3.scaleBand().domain(VEHICLES).range([0, innerH]).padding(0.06);
@@ -2240,8 +1254,7 @@ function renderV3Diff() {
     .attr("transform", c => `translate(${x(c.v2)},${y(c.v1)})`)
     .style("cursor", "pointer")
     .on("mousemove", c => showTooltip(d3.event,
-      diffTooltip(`${tl(c.v1)} × ${tl(c.v2)}`, c, n, N) +
-      (isEn() ? "<br><span style='color:#93c5fd;'>Click to filter this pair</span>" : "<br><span style='color:#93c5fd;'>點擊可篩選此碰撞組合</span>")))
+      diffTooltip(`${c.v1} × ${c.v2}`, c, n, N) + "<br><span style='color:#93c5fd;'>點擊可篩選此碰撞組合</span>"))
     .on("mouseleave", hideTooltip)
     .on("click", c => {
       appState.selectedVehiclePair = isExact(c) ? null : { v1: c.v1, v2: c.v2 };
@@ -2264,12 +1277,15 @@ function renderV3Diff() {
     .attr("text-anchor", "middle").attr("font-size", "10px")
     .attr("fill", liftTextColor)
     .attr("pointer-events", "none")
-    .text(c => isEn() ? `${c.k}` : `${c.k} 件`);
+    .text(c => `${c.k} 件`);
 
   drawV3Axes(g, x, y, innerH);
+
   drawLiftLegend(svg, margin.left, height - 14, innerW);
 }
 
+// V4 上方：肇因長條圖（點擊可篩選所有視圖）
+// 一般模式：目前篩選下的肇因件數；選定熱點：熱點 vs 全市的 Lift（附顯著性檢定）
 function renderV4Cause() {
   const box = d3.select("#v4-cause");
   box.html("");
@@ -2279,6 +1295,7 @@ function renderV4Cause() {
 
   let cells, n, N;
   if (isDiff) {
+    // 基準固定為全市（套用時段、車種篩選，不套用框選區域與肇因本身）
     ({ cells, n, N } = computeDiff(CAUSES, d => d.cause_group, rawData.filter(d => matchTime(d) && matchVehicle(d))));
     cells.sort((a, b) => (b.e > 0 ? b.lift : 0) - (a.e > 0 ? a.lift : 0));
   } else {
@@ -2290,20 +1307,18 @@ function renderV4Cause() {
   }
 
   const rowH = 19, width = 560;
-  const margin = { top: 56, right: 150, bottom: 4, left: isEn() ? 142 : 96 };
+  const margin = { top: 56, right: 150, bottom: 4, left: 96 };
   const innerW = width - margin.left - margin.right;
   const innerH = cells.length * rowH;
   const svg = box.append("svg")
     .attr("viewBox", `0 0 ${width} ${margin.top + innerH + margin.bottom}`)
     .style("width", "100%");
   svg.append("text").attr("x", 0).attr("y", 13).attr("font-size", "13px").attr("font-weight", "bold")
-    .text(isDiff
-      ? (isEn() ? `Cause Lift: ${id} (${n} crashes)` : `肇因差異：${id}（${n} 件）`)
-      : (isEn() ? `Cause Distribution: Filtered (${n} crashes)` : `肇因分布：目前篩選（${n} 件）`));
+    .text(isDiff ? `肇因差異：${id}（${n} 件）` : `肇因分布：目前篩選（${n} 件）`);
   svg.append("text").attr("x", 0).attr("y", 28).attr("font-size", "11px").attr("fill", "#6b7280")
     .text(isDiff
-      ? (isEn() ? "Bar = Lift (log scale, 1× = city avg); bold border = sig. | Click to filter" : "長條＝Lift（對數軸，1× = 全市平均）；顏色與粗框同 V2/V3｜點擊長條可篩選該肇因")
-      : (isEn() ? "Click a bar to filter by cause (click again to clear); select a hotspot for Lift" : "點擊長條可篩選該肇因（再點一次取消）；選定熱點後改顯示與全市的差異"));
+      ? "長條＝Lift（對數軸，1× = 全市平均）；顏色與粗框同 V2/V3｜點擊長條可篩選該肇因"
+      : "點擊長條可篩選該肇因（再點一次取消）；選定熱點後改顯示與全市的差異");
 
   const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
   const y = d3.scaleBand().domain(cells.map(c => c.key)).range([0, innerH]).padding(0.18);
@@ -2317,6 +1332,7 @@ function renderV4Cause() {
     })
     .on("mouseleave", hideTooltip);
 
+  // 選取中的肇因：整列淡藍底
   row.append("rect")
     .attr("x", -margin.left).attr("y", -2)
     .attr("width", width).attr("height", y.bandwidth() + 4)
@@ -2328,8 +1344,7 @@ function renderV4Cause() {
       .call(d3.axisTop(x).tickValues([0.25, 0.5, 1, 2, 4, 8]).tickFormat(v => `${v}×`).tickSize(3))
       .style("font-size", "10px");
     const xl = c => x(Math.max(c.lift, LIFT_MIN));
-    row.on("mousemove", c => showTooltip(d3.event, diffTooltip(tl(c.key), c, n, N) +
-      (isEn() ? "<br><span style='color:#93c5fd;'>Click to filter this cause</span>" : "<br><span style='color:#93c5fd;'>點擊可篩選此肇因</span>")));
+    row.on("mousemove", c => showTooltip(d3.event, diffTooltip(c.key, c, n, N) + "<br><span style='color:#93c5fd;'>點擊可篩選此肇因</span>"));
     row.append("rect")
       .attr("x", c => Math.min(x(1), xl(c)))
       .attr("width", c => c.e > 0 ? Math.max(1.5, Math.abs(xl(c) - x(1))) : 0)
@@ -2344,15 +1359,14 @@ function renderV4Cause() {
       .attr("font-size", "11px")
       .attr("font-weight", c => c.sig ? "bold" : "normal")
       .attr("fill", c => c.sig ? "#111827" : "#6b7280")
-      .text(c => isEn() ? `${c.k} (exp ${c.e.toFixed(1)})` : `${c.k} 件（期望 ${c.e.toFixed(1)}）`);
+      .text(c => `${c.k} 件（期望 ${c.e.toFixed(1)}）`);
   } else {
     const x = d3.scaleLinear().domain([0, d3.max(cells, c => c.k) || 1]).range([0, innerW]);
     g.insert("g", ":first-child")
       .call(d3.axisTop(x).ticks(4).tickSize(3))
       .style("font-size", "10px");
-    row.on("mousemove", c => showTooltip(d3.event, isEn()
-      ? `<b>${tl(c.key)}</b><br>${c.k} crashes (${pct(c.k, n)})<br><span style='color:#93c5fd;'>Click to filter this cause</span>`
-      : `<b>${c.key}</b><br>${c.k} 件（占目前篩選 ${pct(c.k, n)}）<br><span style='color:#93c5fd;'>點擊可篩選此肇因</span>`));
+    row.on("mousemove", c => showTooltip(d3.event,
+      `<b>${c.key}</b><br>${c.k} 件（占目前篩選 ${pct(c.k, n)}）<br><span style='color:#93c5fd;'>點擊可篩選此肇因</span>`));
     row.append("rect")
       .attr("width", c => x(c.k))
       .attr("height", y.bandwidth())
@@ -2360,7 +1374,7 @@ function renderV4Cause() {
     row.append("text")
       .attr("x", innerW + 6).attr("y", y.bandwidth() / 2).attr("dy", "0.35em")
       .attr("font-size", "11px").attr("fill", "#374151")
-      .text(c => isEn() ? `${c.k} (${pct(c.k, n)})` : `${c.k} 件（${pct(c.k, n)}）`);
+      .text(c => `${c.k} 件（${pct(c.k, n)}）`);
   }
 
   row.append("text")
@@ -2368,30 +1382,36 @@ function renderV4Cause() {
     .attr("text-anchor", "end").attr("font-size", "11px")
     .attr("font-weight", c => (c.sig || c.key === selCause) ? "bold" : "normal")
     .attr("fill", c => c.key === selCause ? "#1d4ed8" : "#111827")
-    .text(c => tl(c.key));
+    .text(c => c.key);
 }
 
 // =========================================================
-// 6. V4：熱點排行與細節比較（加權排名 T5）
+// 6. V4：熱點排行與細節比較（右下 4）—— 加權排名（T5）
+// ---------------------------------------------------------
+// 每個指標先在目前列出的熱點間標準化到 0–1（min-max），再依使用者權重加權平均。
+// 堆疊長條的每一段＝該指標的貢獻，讓使用者看得出排名是被哪個因素推上去的。
 // =========================================================
 const RANK_FACTORS = [
-  { key: "count", label: "件數", color: "#ea580c", desc: "目前篩選下的事故件數" },
-  { key: "sev", label: "平均嚴重度", color: "#b91c1c", desc: "每件事故的（死亡×死亡權重＋受傷）平均" },
-  { key: "vru", label: "行人/自行車", color: "#7c3aed", desc: "涉及行人或腳踏車的比例。死亡事故中這類占 47%，全部事故只占 15%" },
-  { key: "eng", label: "工程可改善", color: "#0891b2", desc: "肇因屬路口未讓車、轉彎迴轉不當、違反號誌標線、未禮讓行人的比例（可用號誌、標線、槽化改善）" },
-  { key: "stab", label: "穩定度", color: "#047857", desc: "換 DBSCAN 參數後仍被歸為熱點的程度" }
+  { key: "count", label: "件數", color: "#ea580c",
+    desc: "目前篩選下的事故件數" },
+  { key: "sev", label: "平均嚴重度", color: "#b91c1c",
+    desc: "每件事故的（死亡×死亡權重＋受傷）平均" },
+  { key: "vru", label: "行人/自行車", color: "#7c3aed",
+    desc: "涉及行人或腳踏車的比例。死亡事故中這類占 47%，全部事故只占 15%" },
+  { key: "eng", label: "工程可改善", color: "#0891b2",
+    desc: "肇因屬路口未讓車、轉彎迴轉不當、違反號誌標線、未禮讓行人的比例（可用號誌、標線、槽化改善）" },
+  { key: "stab", label: "穩定度", color: "#047857",
+    desc: "換 DBSCAN 參數後仍被歸為熱點的程度" }
 ];
 const ENG_CAUSES = new Set(["路口未讓車", "轉彎迴轉不當", "違反號誌標線", "未禮讓行人"]);
 
 function setupWeightControls() {
   const box = d3.select("#v4-weights");
-  box.html("");
-  box.append("span").attr("class", "weights-title").text(t("weightsTitle"));
+  box.append("span").attr("class", "weights-title").text("優先分數權重：");
   RANK_FACTORS.forEach(f => {
-    const desc = isEn() ? RANK_FACTOR_DESC_EN[f.key] : f.desc;
-    const item = box.append("label").attr("class", "weight-item").attr("title", desc);
+    const item = box.append("label").attr("class", "weight-item").attr("title", f.desc);
     item.append("span").attr("class", "swatch").style("background", f.color);
-    item.append("span").text(tl(f.label));
+    item.append("span").text(f.label);
     item.append("input").attr("type", "range").attr("min", 0).attr("max", 5).attr("step", 1)
       .property("value", appState.rankWeights[f.key])
       .on("input", function() {
@@ -2406,6 +1426,7 @@ function setupWeightControls() {
 function renderV4() {
   const filtered = getCrossFilteredData();
 
+  // 統計各熱點指標（一次掃過資料）
   const agg = new Map(HOTSPOTS.map(h => [h.id, { count: 0, deaths: 0, injuries: 0, vru: 0, eng: 0 }]));
   filtered.forEach(d => {
     const s = d.hotspot_id && agg.get(d.hotspot_id);
@@ -2415,6 +1436,7 @@ function renderV4() {
     if (ENG_CAUSES.has(d.cause_group)) s.eng += 1;
   });
 
+  // 目前篩選下沒有事故的熱點不列出（選定的熱點除外）
   const rows = visibleHotspots()
     .filter(h => agg.get(h.id).count > 0 || h.id === appState.hotspotId)
     .map(h => {
@@ -2433,6 +1455,7 @@ function renderV4() {
       };
     });
 
+  // min-max 標準化 → 加權 → 每段貢獻
   const W = d3.sum(RANK_FACTORS, f => appState.rankWeights[f.key]);
   RANK_FACTORS.forEach(f => {
     const ext = d3.extent(rows, r => r.raw[f.key]);
@@ -2453,21 +1476,16 @@ function renderV4() {
 
   const table = container.append("table").attr("class", "rank-table");
   const thead = table.append("thead").append("tr");
-  I18N[appState.lang].tableHeaders.forEach(text => {
+  ["排名", "熱點區域", "件數", "死/傷", "穩定度", "優先分數（堆疊＝各指標貢獻）"].forEach(text => {
     thead.append("th").text(text);
   });
 
-  const fmtRaw = (key, v) => key === "count" ? (isEn() ? `${v}` : `${v} 件`) : key === "sev" ? v.toFixed(2)
-    : `${Math.round(v * 100)}%`;
-  const scoreTip = d => isEn()
-    ? `<b>${hsDisplayName(d)}</b> Score <b>${(d.score * 100).toFixed(0)}</b> / 100<br>` +
-      RANK_FACTORS.map(f =>
-        `<span style="color:${f.color};">■</span> ${tl(f.label)}: ${fmtRaw(f.key, d.raw[f.key])}` +
-        ` (norm ${d.norm[f.key].toFixed(2)} × w ${appState.rankWeights[f.key]})`).join("<br>")
-    : `<b>${d.name}</b> 優先分數 <b>${(d.score * 100).toFixed(0)}</b> / 100<br>` +
-      RANK_FACTORS.map(f =>
-        `<span style="color:${f.color};">■</span> ${f.label}：${fmtRaw(f.key, d.raw[f.key])}` +
-        `（標準化 ${d.norm[f.key].toFixed(2)} × 權重 ${appState.rankWeights[f.key]}）`).join("<br>");
+  const fmtRaw = (key, v) => key === "count" ? `${v} 件` : key === "sev" ? v.toFixed(2)
+    : key === "stab" ? `${Math.round(v * 100)}%` : `${Math.round(v * 100)}%`;
+  const scoreTip = d => `<b>${d.name}</b>　優先分數 <b>${(d.score * 100).toFixed(0)}</b> / 100<br>` +
+    RANK_FACTORS.map(f =>
+      `<span style="color:${f.color};">■</span> ${f.label}：${fmtRaw(f.key, d.raw[f.key])}` +
+      `（標準化 ${d.norm[f.key].toFixed(2)} × 權重 ${appState.rankWeights[f.key]}）`).join("<br>");
 
   const tbody = table.append("tbody");
   const tr = tbody.selectAll("tr")
@@ -2480,18 +1498,18 @@ function renderV4() {
     });
 
   tr.append("td").text((d, i) => `#${i + 1}`);
-  tr.append("td").html(d => `<b>${isEn() ? d.id : d.name}</b><br><span style="font-size:12px;color:#6b7280;">${tl(d.district)}</span>`);
+  tr.append("td").html(d => `<b>${d.name}</b><br><span style="font-size:12px;color:#6b7280;">${d.district}</span>`);
   tr.append("td").text(d => d.count);
   tr.append("td").html(d => `<span style="color:#b91c1c;font-weight:bold;">${d.deaths}</span> / ${d.injuries}`);
   tr.append("td")
-    .attr("title", isEn() ? "Avg share across 30 DBSCAN parameter sets where these crashes stay in a hotspot" : "這個熱點的事故，在 30 組 DBSCAN 參數中平均有幾 % 的組合仍被歸為熱點")
+    .attr("title", "這個熱點的事故，在 30 組 DBSCAN 參數中平均有幾 % 的組合仍被歸為熱點")
     .html(d => `<span style="color:${d.raw.stab >= STABLE_MIN ? "#047857" : "#9ca3af"};font-weight:bold;">${Math.round(d.raw.stab * 100)}%</span>`);
 
   const barTd = tr.append("td").style("width", "170px")
     .on("mousemove", d => showTooltip(d3.event, scoreTip(d)))
     .on("mouseleave", hideTooltip);
   barTd.append("div").style("font-size", "12px").style("margin-bottom", "3px")
-    .text(d => isEn() ? `${(d.score * 100).toFixed(0)} pts` : `${(d.score * 100).toFixed(0)} 分`);
+    .text(d => `${(d.score * 100).toFixed(0)} 分`);
   const stack = barTd.append("div").attr("class", "bar-bg stack");
   RANK_FACTORS.forEach(f => {
     stack.append("div")
@@ -2500,9 +1518,11 @@ function renderV4() {
   });
 
   if (rows.length === 0) {
-    container.append("div").attr("class", "cause-hint").text(t("emptyTable"));
+    container.append("div").attr("class", "cause-hint")
+      .text("目前的篩選條件下，沒有任何事故落在熱點內。可放寬篩選或調整 DBSCAN 參數。");
   }
 
+  // 選定的熱點捲到看得見的位置
   const selRow = container.select("tr.selected").node();
   if (selRow) container.node().scrollTop = selRow.offsetTop - 40;
 }
@@ -2550,24 +1570,19 @@ function updateAllViews() {
   renderV4();
 
   const parts = [];
-  if (appState.hotspotId !== "ALL") parts.push((isEn() ? "Hotspot: " : "熱點：") + appState.hotspotId);
+  if (appState.hotspotId !== "ALL") parts.push(`熱點：${appState.hotspotId}`);
   const tc = appState.selectedTimeCell;
-  if (tc) {
-    parts.push(tc.coarse
-      ? (isEn() ? `Time: ${tl(DAYTYPES[tc.weekend])} ${tl(PERIODS[tc.period].name)}` : `時段：${DAYTYPES[tc.weekend]} ${PERIODS[tc.period].name}`)
-      : (isEn() ? `Time: ${tl(DAYS[tc.d0])}${tc.d1 > tc.d0 ? "–" + tl(DAYS[tc.d1]) : ""} ${tc.h0}:00–${tc.h1 + 1}:00`
-        : `時段：${DAYS[tc.d0]}${tc.d1 > tc.d0 ? "–" + DAYS[tc.d1] : ""} ${tc.h0}:00–${tc.h1 + 1}:00`));
-  }
-  if (appState.region) parts.push(t("regionTag"));
-  if (appState.selectedCause) parts.push((isEn() ? "Cause: " : "肇因：") + tl(appState.selectedCause));
-  if (appState.selectedVehiclePair) parts.push((isEn() ? "Vehicle: " : "車種：") + vehicleFilterLabel());
-  d3.select("#filterStatus").text(parts.length ? t("filterPrefix") + parts.join(" | ") : "");
+  if (tc) parts.push(tc.coarse ? `時段：${DAYTYPES[tc.weekend]} ${PERIODS[tc.period].name}`
+    : `時段：${DAYS[tc.d0]}${tc.d1 > tc.d0 ? "–" + DAYS[tc.d1] : ""} ${tc.h0}:00–${tc.h1 + 1}:00`);
+  if (appState.region) parts.push("區域：V1 框選");
+  if (appState.selectedCause) parts.push(`肇因：${appState.selectedCause}`);
+  if (appState.selectedVehiclePair) parts.push(`車種：${vehicleFilterLabel()}`);
+  d3.select("#filterStatus").text(parts.length ? "目前篩選 → " + parts.join(" | ") : "");
   d3.select("#trackInfo").text(trackMsg);
-  d3.select("#regionInfo").text(appState.region ? I18N[appState.lang].regionInfo(rawData.filter(matchRegion).length) : "");
+  d3.select("#regionInfo").text(appState.region ? `框內 ${rawData.filter(matchRegion).length} 件事故` : "");
 }
 
 function bindUIEvents() {
-  d3.select("#langToggleBtn").on("click", toggleLang);
   d3.select("#hotspotSelect").on("change", function() {
     selectHotspot(this.value);
   });
@@ -2588,7 +1603,7 @@ function bindUIEvents() {
   d3.select("#brushModeBtn").on("click", function() {
     v1BrushMode = !v1BrushMode;
     d3.select(this).classed("active", v1BrushMode)
-      .text(v1BrushMode ? t("brushBtnActive") : t("brushBtn"));
+      .text(v1BrushMode ? "框選中（再按一次回到平移）" : "框選區域");
     renderV1();
   });
   d3.select("#clearRegionBtn").on("click", () => {
@@ -2602,7 +1617,6 @@ function bindUIEvents() {
     appState.region = null;
     appState.selectedCause = null;
     trackOrigin = null;
-    trackState = null;
     trackMsg = "";
     d3.select("#hotspotSelect").property("value", "ALL");
     updateAllViews();
@@ -2617,5 +1631,4 @@ init().catch(err => {
 });
 </script>
 </body>
->>>>>>> Stashed changes
 </html>
