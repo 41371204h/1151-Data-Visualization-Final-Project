@@ -599,7 +599,7 @@ const I18N = {
     subsetNeedFilter: "請先用 V2 時段、V3 車種或 V4 肇因篩選出想分析的事故類型（例如在 V3 點「行人」），再按「用目前篩選重新找熱點」。",
     subsetTooSmall: n => `目前篩選只有 ${n} 件事故，太少，無法找熱點（至少要 30 件）。`,
     subsetTooBig: n => `目前篩選有 ${n} 件事故（上限 5,000 件）。子集太大時，直接用全部事故的熱點即可；請再縮小篩選。`,
-    subsetActive: (desc, n) => `子集熱點模式：只對「${desc}」的 ${n} 件事故跑 DBSCAN（子集件數少，minPts 改為 3–8）。灰色虛線圈＝全部事故的件數熱點，用來比較兩者是否重疊。`,
+    subsetActive: (desc, n) => `子集熱點模式：只對「${desc}」的 ${n} 件事故跑 DBSCAN（子集件數少，minPts 改為 3–8）。虛線圈＝全部事故的件數熱點，用來比較兩者是否重疊。`,
     subsetChanged: "（篩選已改變，可按「依目前篩選重新分群」更新）"
   },
   en: {
@@ -648,7 +648,7 @@ const I18N = {
     subsetNeedFilter: "First filter a crash type with V2 time, V3 vehicle or V4 cause (e.g., click \"Pedestrian\" in V3), then click \"Find Hotspots in Current Filter\".",
     subsetTooSmall: n => `Only ${n} crashes match the current filters; at least 30 are needed to find hotspots.`,
     subsetTooBig: n => `${n} crashes match the current filters (limit 5,000). For large subsets, use the all-crash hotspots; please narrow the filters.`,
-    subsetActive: (desc, n) => `Subset hotspot mode: DBSCAN on the ${n} crashes of "${desc}" only (minPts 3–8 for small subsets). Gray dashed circles = all-crash count hotspots, for comparing overlap.`,
+    subsetActive: (desc, n) => `Subset hotspot mode: DBSCAN on the ${n} crashes of "${desc}" only (minPts 3–8 for small subsets). Dashed circles = all-crash count hotspots, for comparing overlap.`,
     subsetChanged: " (filters changed — click \"Re-cluster Current Filter\" to update)"
   }
 };
@@ -1555,7 +1555,8 @@ function renderV1() {
     .attr("d", hp)
     .attr("transform", b => `translate(${b.x},${b.y})`)
     .attr("fill", b => densColor(b.length))
-    .attr("fill-opacity", selected === "ALL" ? 0.9 : 0.4)
+    // 選定熱點或子集模式時，密度只是背景，淡化讓熱點與參考圈突出
+    .attr("fill-opacity", selected === "ALL" && !subset ? 0.9 : 0.4)
     .on("mousemove", b => {
       const deaths = d3.sum(b, d => d.deaths), inj = d3.sum(b, d => d.injuries);
       showTooltip(d3.event, isEn()
@@ -1606,7 +1607,7 @@ function renderV1() {
       .enter().append("circle")
       .attr("cx", d => d.px).attr("cy", d => d.py).attr("r", d => d.pr)
       .attr("fill", "none")
-      .attr("stroke", "#6b7280").attr("stroke-width", 1).attr("stroke-dasharray", "3,2")
+      .attr("stroke", "#1f2937").attr("stroke-width", 1.4).attr("stroke-dasharray", "4,2")
       .attr("vector-effect", "non-scaling-stroke")
       .attr("pointer-events", "none");
   }
@@ -1737,7 +1738,7 @@ function renderV1() {
   lg.append("text").attr("x", 9).attr("y", 4).attr("font-size", "11px").text(t("fatalCrash"));
   if (subset) {
     lg.append("circle").attr("cy", 16).attr("r", 5).attr("fill", "none")
-      .attr("stroke", "#6b7280").attr("stroke-dasharray", "3,2");
+      .attr("stroke", "#1f2937").attr("stroke-width", 1.4).attr("stroke-dasharray", "4,2");
     lg.append("text").attr("x", 9).attr("y", 20).attr("font-size", "11px").text(t("countHsLegend"));
   }
 }
