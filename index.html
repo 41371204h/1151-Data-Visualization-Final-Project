@@ -824,6 +824,10 @@ const V1_W = 560, V1_H = 400, HEX_R = 5;
 let projection, geoPath;
 let v1Transform = d3.zoomIdentity;
 let v1BrushMode = false;
+let v1Zoom = null;            // 目前 V1 的 zoom behavior（選熱點時用來平滑縮放）
+let v1LastEpoch = null;       // 上次 V1 畫的是哪一個熱點集合
+let v1LastCircles = [];
+let v4LastEpoch = null;
 
 const appState = {
   lang: "zh",                // "zh" 或 "en"
@@ -951,6 +955,7 @@ function updateParamInfo() {
 }
 
 function applyHotspotSetting(key) {
+  hsEpoch += 1;
   const list = activeLists().settings[key];
   const hsOf = new Map();
   list.forEach(h => h.members.forEach(id => hsOf.set(id, h.id)));
@@ -1020,7 +1025,16 @@ function onParamChange() {
   updateAllViews();
 }
 
-function selectHotspot(id) {
+// 從 V1 地圖以外的地方選熱點時（排行表、下拉選單），V1 平滑縮放到該熱點，方便找到它在哪裡
+function focusV1OnHotspot(id) {
+  const h = HOTSPOTS.find(x => x.id === id);
+  if (!h || !v1Zoom) return;
+  const k = Math.max(3, Math.min(8, 40 / Math.max(h.pr, 1)));
+  const target = d3.zoomIdentity.translate(V1_W / 2 - k * h.px, V1_H / 2 - k * h.py).scale(k);
+  d3.select("#v1-svg").transition().duration(DUR * 1.8).call(v1Zoom.transform, target);
+}
+
+function selectHotspot(id, focus = false) {
   appState.hotspotId = id;
   const h = HOTSPOTS.find(x => x.id === id);
   trackOrigin = h ? { id: h.id, name: h.name, n: h.n, members: h.members, param: paramLabel() } : null;
@@ -1028,6 +1042,7 @@ function selectHotspot(id) {
   trackMsg = "";
   d3.select("#hotspotSelect").property("value", id);
   updateAllViews();
+  if (focus && id !== "ALL") focusV1OnHotspot(id);
 }
 
 function visibleHotspots() {
@@ -1590,14 +1605,14 @@ function renderV1() {
       .attr("pointer-events", "none");
   }
 
-  mapG.append("g").selectAll("circle")
+  const hsCircles = mapG.append("g").selectAll("circle")
     .data(visibleHotspots())
     .enter().append("circle")
     .attr("class", d => selected === d.id ? "hotspot-circle selected" : "hotspot-circle")
     .attr("cx", d => d.px)
     .attr("cy", d => d.py)
     .attr("r", d => d.pr)
-    .attr("fill", d => hsColor(hsStats[d.id].sev))
+    .call(tweenAttr, "v1hs", d => `${hsEpoch}:${d.id}`, "fill", d => hsColor(hsStats[d.id].sev))
     .attr("fill-opacity", d => selected === "ALL" || selected === d.id ? 0.55 : 0.15)
     .attr("stroke", d => d3.color(hsColor(hsStats[d.id].sev)).darker(0.8))
     .attr("stroke-width", 1.2)
@@ -1626,6 +1641,19 @@ function renderV1() {
     .on("click", d => {
       selectHotspot(appState.hotspotId === d.id ? "ALL" : d.id);
     });
+
+  // 熱點集合改變（換參數、進出子集模式）：舊熱點留下灰圈淡出，新熱點從中心長出來
+  if (DUR && v1LastEpoch !== null && v1LastEpoch !== hsEpoch) {
+    mapG.append("g").attr("pointer-events", "none").selectAll("circle")
+      .data(v1LastCircles).enter().append("circle")
+      .attr("cx", d => d.px).attr("cy", d => d.py).attr("r", d => d.pr)
+      .attr("fill", "none").attr("stroke", "#475569").attr("stroke-width", 1.2)
+      .attr("vector-effect", "non-scaling-stroke")
+      .transition().duration(DUR * 1.5).attr("stroke-opacity", 0).remove();
+    hsCircles.attr("r", 0).transition().duration(DUR * 1.5).attr("r", d => d.pr);
+  }
+  v1LastEpoch = hsEpoch;
+  v1LastCircles = visibleHotspots().map(h => ({ px: h.px, py: h.py, pr: h.pr }));
 
   mapG.append("g").selectAll("circle")
     .data(filtered.filter(d => d.deaths > 0))
@@ -1690,6 +1718,7 @@ function renderV1() {
   } else {
     svg.call(zoom).call(zoom.transform, v1Transform);
   }
+  v1Zoom = v1BrushMode ? null : zoom;
 
   drawHorizontalLegend(svg, 14, height - 14, 150, densColor, [0, maxBin], t("hexLegend"));
   drawHorizontalLegend(svg, width - 164, height - 14, 150, hsColor, [0, maxSev], t("hsSevLegend"));
@@ -1777,7 +1806,7 @@ function renderV2() {
     .attr("y", d => y(d.day))
     .attr("width", x.bandwidth())
     .attr("height", y.bandwidth())
-    .attr("fill", d => d.value === 0 ? "#f3f4f6" : colorScale(d.value));
+    .call(tweenAttr, "v2n", d => `${d.day}-${d.hour}`, "fill", d => d.value === 0 ? "#f3f4f6" : colorScale(d.value));
 
   if (tc && !tc.coarse) {
     g.append("rect")
@@ -1895,7 +1924,7 @@ function renderV3() {
     .attr("y", d => y(d.v1))
     .attr("width", x.bandwidth())
     .attr("height", y.bandwidth())
-    .attr("fill", d => d.value === 0 ? "#f3f4f6" : colorScale(d.value))
+    .call(tweenAttr, "v3n", d => `${d.v1}|${d.v2}`, "fill", d => d.value === 0 ? "#f3f4f6" : colorScale(d.value))
     .on("mousemove", d => {
       showTooltip(d3.event, isEn()
         ? `<b>${tl(d.v1)} × ${tl(d.v2)}</b><br>Value: ${d.value}<br>Click to filter this collision pair`
@@ -1955,7 +1984,7 @@ function renderV2Diff() {
     });
   cellG.append("rect")
     .attr("width", x.bandwidth()).attr("height", y.bandwidth())
-    .attr("fill", liftFill)
+    .call(tweenAttr, "v2d", c => c.key, "fill", liftFill)
     .attr("stroke", c => isSel(c) ? "#2563eb" : c.sig ? "#111827" : "#ffffff")
     .attr("stroke-width", c => isSel(c) ? 4 : c.sig ? 2.5 : 1);
   cellG.append("text")
@@ -2017,7 +2046,7 @@ function renderV3Diff() {
     });
   cellG.append("rect")
     .attr("width", x.bandwidth()).attr("height", y.bandwidth())
-    .attr("fill", liftFill)
+    .call(tweenAttr, "v3d", c => c.key, "fill", liftFill)
     .attr("stroke", c => isSel(c) ? "#2563eb" : c.sig ? "#111827" : "#ffffff")
     .attr("stroke-width", c => isSel(c) ? 3.5 : c.sig ? 2.5 : 1);
   cellG.filter(c => c.k > 0).append("text")
@@ -2076,8 +2105,9 @@ function renderV4Cause() {
   const g = svg.append("g").attr("transform", `translate(${margin.left},${margin.top})`);
   const y = d3.scaleBand().domain(cells.map(c => c.key)).range([0, innerH]).padding(0.18);
 
+  const causeNs = isDiff ? "v4cd" : "v4cn";
   const row = g.selectAll("g.crow").data(cells).enter().append("g")
-    .attr("transform", c => `translate(0,${y(c.key)})`)
+    .call(tweenAttr, causeNs, c => c.key, "transform", c => `translate(0,${y(c.key)})`)
     .style("cursor", "pointer")
     .on("click", c => {
       appState.selectedCause = (selCause === c.key) ? null : c.key;
@@ -2099,10 +2129,10 @@ function renderV4Cause() {
     row.on("mousemove", c => showTooltip(d3.event, diffTooltip(tl(c.key), c, n, N) +
       (isEn() ? "<br><span style='color:#93c5fd;'>Click to filter this cause</span>" : "<br><span style='color:#93c5fd;'>點擊可篩選此肇因</span>")));
     row.append("rect")
-      .attr("x", c => Math.min(x(1), xl(c)))
-      .attr("width", c => c.e > 0 ? Math.max(1.5, Math.abs(xl(c) - x(1))) : 0)
+      .call(tweenAttr, causeNs, c => c.key, "x", c => Math.min(x(1), xl(c)))
+      .call(tweenAttr, causeNs, c => c.key, "width", c => c.e > 0 ? Math.max(1.5, Math.abs(xl(c) - x(1))) : 0)
       .attr("height", y.bandwidth())
-      .attr("fill", liftFill)
+      .call(tweenAttr, causeNs, c => c.key, "fill", liftFill)
       .attr("stroke", c => c.sig ? "#111827" : "none")
       .attr("stroke-width", 1.5);
     g.append("line").attr("x1", x(1)).attr("x2", x(1)).attr("y1", 0).attr("y2", innerH)
@@ -2122,7 +2152,7 @@ function renderV4Cause() {
       ? `<b>${tl(c.key)}</b><br>${c.k} crashes (${pct(c.k, n)})<br><span style='color:#93c5fd;'>Click to filter this cause</span>`
       : `<b>${c.key}</b><br>${c.k} 件（占目前篩選 ${pct(c.k, n)}）<br><span style='color:#93c5fd;'>點擊可篩選此肇因</span>`));
     row.append("rect")
-      .attr("width", c => x(c.k))
+      .call(tweenAttr, causeNs, c => c.key, "width", c => x(c.k))
       .attr("height", y.bandwidth())
       .attr("fill", c => c.key === selCause ? "#2563eb" : "#64748b");
     row.append("text")
@@ -2217,6 +2247,15 @@ function renderV4() {
 
   renderV4Cause();
   const container = d3.select("#v4-content");
+  // 記下每一列的舊位置與舊分數條，重畫後從舊狀態滑到新狀態，看得出誰升誰降（同一個熱點集合才做）
+  const oldTop = new Map(), oldSeg = new Map();
+  if (DUR && v4LastEpoch === hsEpoch) {
+    container.selectAll("tr.rank-row").each(function(d) {
+      oldTop.set(d.id, this.getBoundingClientRect().top);
+      oldSeg.set(d.id, d.seg);
+    });
+  }
+  v4LastEpoch = hsEpoch;
   container.html("");
 
   const table = container.append("table").attr("class", "rank-table");
@@ -2246,7 +2285,7 @@ function renderV4() {
     .append("tr")
     .attr("class", d => appState.hotspotId === d.id ? "rank-row selected" : "rank-row")
     .on("click", d => {
-      selectHotspot(appState.hotspotId === d.id ? "ALL" : d.id);
+      selectHotspot(appState.hotspotId === d.id ? "ALL" : d.id, true);
     });
 
   tr.append("td").text((d, i) => `#${i + 1}`);
@@ -2275,8 +2314,10 @@ function renderV4() {
   const stack = barTd.append("div").attr("class", "bar-bg stack");
   RANK_FACTORS.forEach(f => {
     stack.append("div")
-      .style("width", d => `${d.seg[f.key] * 100}%`)
-      .style("background", f.color);
+      .style("background", f.color)
+      .style("width", d => `${(oldSeg.get(d.id) || d.seg)[f.key] * 100}%`)
+      .transition().duration(DUR)
+      .style("width", d => `${d.seg[f.key] * 100}%`);
   });
 
   if (rows.length === 0) {
@@ -2285,11 +2326,54 @@ function renderV4() {
 
   const selRow = container.select("tr.selected").node();
   if (selRow) container.node().scrollTop = selRow.offsetTop - 40;
+
+  if (oldTop.size) {
+    tr.each(function(d) {
+      const row = d3.select(this);
+      const o = oldTop.get(d.id);
+      if (o === undefined) {
+        row.style("opacity", 0).transition().duration(DUR).style("opacity", 1);
+        return;
+      }
+      const dy = o - this.getBoundingClientRect().top;
+      if (Math.abs(dy) > 0.5) {
+        row.style("transform", `translateY(${dy}px)`)
+          .transition().duration(DUR).style("transform", "translateY(0px)")
+          .on("end", function() { this.style.transform = ""; });
+      }
+    });
+  }
 }
 
 // =========================================================
 // 7. 共用輔助函式
 // =========================================================
+
+// ---- 動畫（transition）----
+// 只用在幫助使用者追蹤變化的地方：
+//   1. 同一個項目（同一格、同一個熱點、同一個肇因、同一列）數值改變時，從舊狀態過渡到新狀態；
+//   2. 熱點集合本身改變（換 DBSCAN 參數、進出子集模式）時，舊熱點淡出、新熱點長出來；
+//   3. 從排行表或下拉選單選熱點時，V1 平滑縮放到該熱點。
+// 系統設定「減少動態效果」時全部關閉。
+const REDUCED_MOTION = !!(window.matchMedia && window.matchMedia("(prefers-reduced-motion: reduce)").matches);
+const DUR = REDUCED_MOTION ? 0 : 450;
+let hsEpoch = 0;              // 熱點集合每換一次就 +1；不同集合的同名熱點（例如兩組參數的 H5）不能互相過渡
+const prevVals = new Map();   // "命名空間|屬性" → Map(項目 key → 上一次的值)
+
+function tweenAttr(sel, ns, keyFn, attr, valueFn) {
+  const id = `${ns}|${attr}`;
+  const old = prevVals.get(id) || new Map();
+  const next = new Map();
+  sel.each(function(d) {
+    const k = keyFn(d), v = valueFn(d), o = old.get(k);
+    next.set(k, v);
+    const el = d3.select(this);
+    if (DUR && o !== undefined && o !== v) el.attr(attr, o).transition().duration(DUR).attr(attr, v);
+    else el.attr(attr, v);
+  });
+  prevVals.set(id, next);
+  return sel;
+}
 function drawHorizontalLegend(svg, xPos, yPos, width, colorScale, domainVals, labelText) {
   const gradId = "grad-" + Math.random().toString(36).slice(2, 8);
   const defs = svg.append("defs");
@@ -2357,7 +2441,7 @@ function updateAllViews() {
 function bindUIEvents() {
   d3.select("#langToggleBtn").on("click", toggleLang);
   d3.select("#hotspotSelect").on("change", function() {
-    selectHotspot(this.value);
+    selectHotspot(this.value, true);
   });
   d3.selectAll("#epsSlider, #minPtsSlider").on("input", onParamChange);
   d3.select("#stableOnly").on("change", function() {
