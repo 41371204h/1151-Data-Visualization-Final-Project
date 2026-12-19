@@ -470,7 +470,7 @@
   <div class="dashboard">
     <div class="chart-card" id="v1-container">
       <div class="chart-title" id="v1-title">V1: 事故空間分布與熱點地圖</div>
-      <div class="chart-subtitle" id="v1-subtitle">滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），紅點＝死亡事故｜點擊熱點圈連動其他視圖</div>
+      <div class="chart-subtitle" id="v1-subtitle">滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），黑色 ×＝死亡事故｜點擊熱點圈連動其他視圖</div>
       <div class="v1-tools">
         <button id="brushModeBtn">框選區域</button>
         <button id="clearRegionBtn">清除框選</button>
@@ -565,7 +565,7 @@ const I18N = {
     minPts: "最少件數：",
     stableOnly: "只看穩定熱點（穩定度 ≥ 60%）",
     v1Title: "V1: 事故空間分布與熱點地圖",
-    v1Subtitle: "滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），紅點＝死亡事故｜點擊熱點圈連動其他視圖",
+    v1Subtitle: "滾輪縮放、拖曳平移｜灰色六角格＝事故密度，彩色圈＝DBSCAN 熱點（顏色＝嚴重度），黑色 ×＝死亡事故｜點擊熱點圈連動其他視圖",
     brushBtn: "框選區域",
     brushBtnActive: "框選中（再按一次回到平移）",
     clearRegionBtn: "清除框選",
@@ -614,7 +614,7 @@ const I18N = {
     minPts: "minPts:",
     stableOnly: "Stable hotspots only (stability ≥ 60%)",
     v1Title: "V1: Spatial Distribution & Hotspots",
-    v1Subtitle: "Scroll to zoom, drag to pan | Gray hexbin = density, circles = DBSCAN hotspots (color = severity), red dots = fatal crashes | Click to link",
+    v1Subtitle: "Scroll to zoom, drag to pan | Gray hexbin = density, circles = DBSCAN hotspots (color = severity), black × = fatal crashes | Click to link",
     brushBtn: "Brush Region",
     brushBtnActive: "Brushing (click to pan)",
     clearRegionBtn: "Clear Region",
@@ -1509,8 +1509,12 @@ function hexPath(r) {
   }).join("L") + "Z";
 }
 
+const FATAL_PATH = "M-3,-3L3,3M-3,3L3,-3";
+const FATAL_COLOR = "#111827";
+
 function applyV1ZoomSizes(mapG, k) {
   mapG.selectAll("[data-r]").attr("r", function() { return +this.getAttribute("data-r") / k; });
+  mapG.selectAll("[data-sym]").attr("transform", d => `translate(${d.px},${d.py}) scale(${1 / k})`);
   mapG.selectAll("[data-fs]").attr("font-size", function() { return (+this.getAttribute("data-fs") / k) + "px"; });
   mapG.selectAll("[data-dy]").attr("y", function(d) { return d.py - d.pr - 2 / k; });
 }
@@ -1655,16 +1659,19 @@ function renderV1() {
   v1LastEpoch = hsEpoch;
   v1LastCircles = visibleHotspots().map(h => ({ px: h.px, py: h.py, pr: h.pr }));
 
-  mapG.append("g").selectAll("circle")
+  // 死亡事故用「×」形狀而不是紅點：熱點圈已用 YlOrRd（紅＝嚴重），紅點會和嚴重熱點混在一起；
+  // 黑點又會和密集的深灰六角格混在一起，所以用深色 × 加白邊，靠形狀區分。
+  const fatal = mapG.append("g").attr("pointer-events", "none").selectAll("g")
     .data(filtered.filter(d => d.deaths > 0))
-    .enter().append("circle")
-    .attr("cx", d => d.px).attr("cy", d => d.py)
-    .attr("data-r", 2.6)
-    .attr("fill", "#dc2626")
-    .attr("stroke", "#ffffff")
-    .attr("stroke-width", 0.8)
-    .attr("vector-effect", "non-scaling-stroke")
-    .attr("pointer-events", "none");
+    .enter().append("g")
+    .attr("data-sym", 1)
+    .attr("transform", d => `translate(${d.px},${d.py}) scale(${1 / v1Transform.k})`);
+  fatal.append("path").attr("d", FATAL_PATH)
+    .attr("stroke", "#ffffff").attr("stroke-width", 3.4).attr("stroke-linecap", "round")
+    .attr("vector-effect", "non-scaling-stroke");
+  fatal.append("path").attr("d", FATAL_PATH)
+    .attr("stroke", FATAL_COLOR).attr("stroke-width", 1.7).attr("stroke-linecap", "round")
+    .attr("vector-effect", "non-scaling-stroke");
 
   if (appState.region) {
     const r = appState.region;
@@ -1723,7 +1730,8 @@ function renderV1() {
   drawHorizontalLegend(svg, 14, height - 14, 150, densColor, [0, maxBin], t("hexLegend"));
   drawHorizontalLegend(svg, width - 164, height - 14, 150, hsColor, [0, maxSev], t("hsSevLegend"));
   const lg = svg.append("g").attr("transform", "translate(18, 18)");
-  lg.append("circle").attr("r", 3.5).attr("fill", "#dc2626").attr("stroke", "#fff");
+  lg.append("path").attr("d", FATAL_PATH).attr("stroke", "#ffffff").attr("stroke-width", 3.4).attr("stroke-linecap", "round");
+  lg.append("path").attr("d", FATAL_PATH).attr("stroke", FATAL_COLOR).attr("stroke-width", 1.7).attr("stroke-linecap", "round");
   lg.append("text").attr("x", 9).attr("y", 4).attr("font-size", "11px").text(t("fatalCrash"));
   if (subset) {
     lg.append("circle").attr("cy", 16).attr("r", 5).attr("fill", "none")
