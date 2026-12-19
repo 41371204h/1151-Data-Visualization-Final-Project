@@ -579,7 +579,7 @@ const I18N = {
     hexLegend: "每格事故件數",
     hsSevLegend: "熱點嚴重度",
     metricVal: "數值大小",
-    liftLegend: "Lift＝熱點占比 ÷ 全市占比（紅＝偏高、藍＝偏低）",
+    liftLegend: "Lift＝熱點占比 ÷ 全市占比（紫＝偏高、綠＝偏低）",
     sig: "顯著",
     nonSig: "不顯著（淡化）",
     sigNote: q => `Poisson 檢定 + BH 校正，q < ${q}`,
@@ -628,7 +628,7 @@ const I18N = {
     hexLegend: "Crashes / Hex",
     hsSevLegend: "Hotspot Severity",
     metricVal: "Value",
-    liftLegend: "Lift = Hotspot share ÷ City share (Red = higher, Blue = lower)",
+    liftLegend: "Lift = Hotspot share ÷ City share (Purple = higher, Green = lower)",
     sig: "Sig.",
     nonSig: "NS (faded)",
     sigNote: q => `Poisson test + BH adj., q < ${q}`,
@@ -1408,7 +1408,9 @@ function computeDiff(keys, keyOf, pool) {
   return { cells, n, N };
 }
 
-const liftColor = d3.scaleDivergingLog(t => d3.interpolateRdBu(1 - t))
+// Lift 用 PRGn（紫＝比全市偏高、綠＝偏低），刻意避開紅色：
+// 紅色在系統裡只代表「多／嚴重」（V1 熱點嚴重度、V2/V3 一般模式的 YlOrRd），兩種意義不共用色相。
+const liftColor = d3.scaleDivergingLog(t => d3.interpolatePRGn(1 - t))
   .domain([LIFT_MIN, 1, LIFT_MAX]).clamp(true);
 
 function liftFill(c) {
@@ -1430,13 +1432,13 @@ function diffTooltip(title, c, n, N) {
       Hotspot: ${c.k} (${pct(c.k, n)})<br>
       Citywide: ${c.b} (${pct(c.b, N)}) → Exp. ${c.e.toFixed(1)}<br>
       Lift: <b>${c.e > 0 ? c.lift.toFixed(2) + "×" : "–"}</b><br>
-      ${c.sig ? "<b style='color:#fca5a5;'>Statistically Significant</b>" : "Not significant"}, q = ${fmtQ(c.q)}`;
+      ${c.sig ? "<b style='color:#d8b4fe;'>Statistically Significant</b>" : "Not significant"}, q = ${fmtQ(c.q)}`;
   }
   return `<b>${title}</b><br>
     此熱點：${c.k} 件（占 ${pct(c.k, n)}）<br>
     全市：${c.b} 件（占 ${pct(c.b, N)}）→ 期望 ${c.e.toFixed(1)} 件<br>
     Lift：<b>${c.e > 0 ? c.lift.toFixed(2) + "×" : "–"}</b><br>
-    ${c.sig ? "<b style='color:#fca5a5;'>統計顯著</b>" : "不顯著（可能只是隨機波動）"}，q = ${fmtQ(c.q)}`;
+    ${c.sig ? "<b style='color:#d8b4fe;'>統計顯著</b>" : "不顯著（可能只是隨機波動）"}，q = ${fmtQ(c.q)}`;
 }
 
 function drawLiftLegend(svg, xPos, yPos, width) {
